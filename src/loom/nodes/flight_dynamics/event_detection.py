@@ -37,11 +37,11 @@ exists anywhere in `loom.models`), so "collision" here means the CPA
 distance falling within `COLLISION_TOLERANCE` of zero, not within some
 invented physical size.
 
-`FlightEvents` and `detect_events_from_trajectories` (Slice 8) are the
+`Events` and `detect_events_from_trajectories` (Slice 8) are the
 Reed-flow-facing counterpart to `detect_events`, added for flow
 composition (`flow.py`). `detect_events` itself is unchanged: it keeps
 consuming a plain `tuple[Trajectory, ...]`, matching its existing Slice 7
-tests. `FlightEvents` exists because Reed
+tests. `Events` exists because Reed
 (`reed.composition.flow.artifact_dependency_graph.ArtifactDependencyGraph`)
 routes flow artifacts by `type(value)`, and a bare `tuple[FlightEvent,
 ...]` return value is, at runtime, plain `tuple` -- no different from any
@@ -123,7 +123,7 @@ def detect_events(
 
 
 @dataclass(frozen=True)
-class FlightEvents:
+class Events:
     """Fleet-wide `FlightEvent` collection produced by
     `detect_events_from_trajectories` (Slice 8).
 
@@ -142,11 +142,11 @@ class FlightEvents:
 
 def detect_events_from_trajectories(
     trajectories: Trajectories, delta_t: float
-) -> FlightEvents:
+) -> Events:
     """Reed-flow-facing wrapper around `detect_events` (Slice 8).
 
     Unwraps `trajectories` into the plain tuple `detect_events` already
-    expects, and wraps its result into `FlightEvents`. No detection logic
+    expects, and wraps its result into `Events`. No detection logic
     lives here -- see `detect_events` for that.
     """
-    return FlightEvents(events=detect_events(tuple(trajectories), delta_t))
+    return Events(events=detect_events(tuple(trajectories), delta_t))

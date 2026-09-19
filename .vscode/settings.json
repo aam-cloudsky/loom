@@ -22,20 +22,14 @@
   // [tool.ruff] in pyproject.toml.
   // ---------------------------------------------------------------------
   //
-  // formatOnSave is deliberately OFF until Slice 9.
-  //
-  // `ruff format --check` currently reports seven pre-existing files as
-  // unformatted, including kinematics.py, which holds the authoritative
-  // car-following equations. Formatting on save would rewrite those files
-  // the first time they are opened, burying the equation recovery of Slices
-  // 4 and 5 inside a whitespace diff. AGENTS.md forbids broad formatting
-  // unrelated to the active slice.
-  //
-  // Slice 9 runs `ruff format` once over the whole repository and flips this
-  // to true in the same change.
+  // Slice 9 ran `ruff format` once over the whole repository (the two
+  // files it touched, by then, were legacy/lane.py and models/geometry.py
+  // -- everything else had already been formatted incrementally as each
+  // slice touched it). formatOnSave is now on: there is no pre-existing
+  // unformatted code left for it to silently rewrite.
   "[python]": {
     "editor.defaultFormatter": "charliermarsh.ruff",
-    "editor.formatOnSave": false,
+    "editor.formatOnSave": true,
     "editor.rulers": [88]
   },
 

@@ -26,6 +26,5 @@ def require_planar(name: str, vector: np.ndarray) -> None:
         raise ValueError(f"{name} must be a 3-vector, got shape {vector.shape}")
     if abs(float(vector[2])) > PLANAR_TOLERANCE:
         raise ValueError(
-            f"{name} must lie in the z=0 plane for V1 (2D motion), "
-            f"got z={vector[2]!r}"
+            f"{name} must lie in the z=0 plane for V1 (2D motion), got z={vector[2]!r}"
         )

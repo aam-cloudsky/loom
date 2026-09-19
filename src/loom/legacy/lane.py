@@ -56,13 +56,7 @@ class Lane:
 
             missions.append(aircraft.current_mission)
 
-        loaded = sum(
-            mission.type == MissionType.DELIVERY
-            for mission in missions
-        )
-        empty = sum(
-            mission.type == MissionType.REPOSITIONING
-            for mission in missions
-        )
+        loaded = sum(mission.type == MissionType.DELIVERY for mission in missions)
+        empty = sum(mission.type == MissionType.REPOSITIONING for mission in missions)
 
         return loaded - empty

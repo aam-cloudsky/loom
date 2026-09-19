@@ -19,7 +19,7 @@ import numpy as np
 from loom.models.aircraft import Aircraft, AircraftState, AircraftStates
 from loom.nodes.flight_dynamics.control import CarFollowingPilot, decide_all
 from loom.nodes.flight_dynamics.event_detection import (
-    FlightEvents,
+    Events,
     detect_events_from_trajectories,
 )
 from loom.nodes.flight_dynamics.final_state import (
@@ -50,7 +50,7 @@ def _reference_step(
     operating_conditions: dict,
     radius: float,
     delta_t: float,
-) -> tuple[NextAircraftStates, FlightEvents]:
+) -> tuple[NextAircraftStates, Events]:
     """The same computation as `flight_dynamics_step`, composed directly
     (no Reed) from the already-tested fleet-wide stage functions.
     """
@@ -85,8 +85,9 @@ def test_single_aircraft_step_matches_direct_composition() -> None:
         states, aircraft, pilots, operating_conditions, radius=100.0, delta_t=1.0
     )
 
-    assert isinstance(next_states, NextAircraftStates)
-    assert isinstance(events, FlightEvents)
+    assert isinstance(next_states, AircraftStates)
+    assert type(next_states) is AircraftStates  # not the internal NextAircraftStates
+    assert isinstance(events, Events)
     assert len(next_states) == len(expected_states) == 1
     assert np.allclose(
         next_states.by_id["a1"].position, expected_states.by_id["a1"].position
@@ -162,7 +163,7 @@ def test_flow_topology_matches_the_architecture_diagram() -> None:
     """node/artifact ownership follows Reed conventions (Slice 8
     acceptance criterion): confirms the exact producer/consumer wiring
     flight_dynamics_flow_architecture.md's diagram calls for, and -- just
-    as importantly -- that `NextAircraftStates`/`FlightEvents` have NO
+    as importantly -- that `NextAircraftStates`/`Events` have NO
     consumers within this Flow, which is what keeps `Run.publish(...)`'s
     automatic cascade from looping the simulation forward on its own
     (flow.py's module docstring, point 1).
@@ -194,5 +195,102 @@ def test_flow_topology_matches_the_architecture_diagram() -> None:
     assert graph.producer_of(NextAircraftStates) is not None
     assert graph.consumers_of(NextAircraftStates) == frozenset()
 
-    assert graph.producer_of(FlightEvents) is not None
-    assert graph.consumers_of(FlightEvents) == frozenset()
+    assert graph.producer_of(Events) is not None
+    assert graph.consumers_of(Events) == frozenset()
+
+
+def test_returned_states_can_be_fed_back_in_directly() -> None:
+    """Regression test (found by running an actual multi-step scenario
+    during Slice 9): `flight_dynamics_step`'s returned states must be
+    directly re-publishable as the next step's `states` argument.
+
+    Reed's `Run.publish(...)` dispatches by the exact runtime
+    `type(value)`, not `isinstance`. Returning the internal
+    `NextAircraftStates` directly would mean publishing it on the next
+    call finds zero consumers (Perception only consumes `AircraftStates`)
+    and the step silently produces nothing -- see flow.py's module
+    docstring and `flight_dynamics_step`'s own docstring for the full
+    account.
+    """
+    aircraft = {"a1": Aircraft(id="a1", v_max=30.0, a_max=2.0, b_max=3.0)}
+    state = AircraftState(
+        aircraft_id="a1",
+        position=np.array([0.0, 0.0, 0.0]),
+        velocity=np.array([5.0, 0.0, 0.0]),
+    )
+    states = AircraftStates(states=(state,))
+    operating_conditions = {"a1": _conditions("a1", 0.0, 1000.0)}
+    pilots = {"a1": CarFollowingPilot(aircraft=aircraft["a1"])}
+
+    for _ in range(3):
+        states, _events = flight_dynamics_step(
+            states,
+            aircraft=aircraft,
+            pilots=pilots,
+            operating_conditions=operating_conditions,
+            radius=100.0,
+            delta_t=1.0,
+        )
+    assert states.by_id["a1"].position[0] > 0.0
+
+
+def test_flow_detects_a_genuine_collision_end_to_end() -> None:
+    """Two aircraft on straight, perpendicular, colliding paths, with
+    matched v_min/v_max/v so `CarFollowingPilot` commands exactly zero
+    acceleration (free-flow, v == v_ref == v_max, and `radius=0.0` so
+    neither perceives the other -- perception and event detection are
+    independent stages, invariant I3/I10). Their trajectories are then
+    exact constant-velocity straight lines, hand-arranged to meet exactly
+    at the origin at t = delta_t, so event detection's CPA check should
+    report a collision with distance 0 through the full pipeline, not
+    only against directly-constructed `Trajectory` objects (already
+    covered by test_event_detection.py).
+    """
+    aircraft = {
+        "x": Aircraft(id="x", v_max=10.0, a_max=2.0, b_max=3.0),
+        "y": Aircraft(id="y", v_max=10.0, a_max=2.0, b_max=3.0),
+    }
+    pilots = {aid: CarFollowingPilot(aircraft=aircraft[aid]) for aid in aircraft}
+    state_x = AircraftState(
+        aircraft_id="x",
+        position=np.array([-10.0, 0.0, 0.0]),
+        velocity=np.array([10.0, 0.0, 0.0]),
+    )
+    state_y = AircraftState(
+        aircraft_id="y",
+        position=np.array([0.0, -10.0, 0.0]),
+        velocity=np.array([0.0, 10.0, 0.0]),
+    )
+    states = AircraftStates(states=(state_x, state_y))
+    operating_conditions = {
+        "x": OperatingConditions(
+            aircraft_id="x",
+            origin=state_x.position,
+            destination=np.array([1000.0, 0.0, 0.0]),
+            v_min=10.0,
+        ),
+        "y": OperatingConditions(
+            aircraft_id="y",
+            origin=state_y.position,
+            destination=np.array([0.0, 1000.0, 0.0]),
+            v_min=10.0,
+        ),
+    }
+
+    next_states, events = flight_dynamics_step(
+        states,
+        aircraft=aircraft,
+        pilots=pilots,
+        operating_conditions=operating_conditions,
+        radius=0.0,
+        delta_t=1.0,
+    )
+
+    assert np.allclose(next_states.by_id["x"].position, [0.0, 0.0, 0.0])
+    assert np.allclose(next_states.by_id["y"].position, [0.0, 0.0, 0.0])
+    assert len(events) == 1
+    from loom.nodes.flight_dynamics.event_detection import CollisionEvent
+
+    event = next(iter(events))
+    assert isinstance(event, CollisionEvent)
+    assert event.aircraft_ids == ("x", "y")

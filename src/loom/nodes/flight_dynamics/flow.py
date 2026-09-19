@@ -11,7 +11,7 @@ as a `reed.Flow`: `AircraftStates -[Perception]-> Observations
 -[Control]-> ControlCommands -[Kinematics]-> Trajectories`, with
 `Trajectories` joined against the original `AircraftStates` at
 `[Final State] -> NextAircraftStates` and independently consumed by
-`[Event Detection] -> FlightEvents`.
+`[Event Detection] -> Events`.
 
 ## Two Reed constraints this design works around
 
@@ -37,7 +37,11 @@ guessed at:
     calls `flight_dynamics_step` repeatedly, not to this flow
     (flight_dynamics_flow_architecture.md, "Ownership boundary": this
     flow does not own "simulation-clock advancement" or "global
-    orchestration").
+    orchestration"). `NextAircraftStates` is internal plumbing only --
+    `flight_dynamics_step` converts back to plain `AircraftStates` before
+    returning, so a caller chaining steps never has to think about it
+    (see that function's own docstring for why this conversion is not
+    merely tidiness but required correctness).
 
 2.  **Reed routes every artifact by `type(value)`, not by a declared
     annotation.** `reed.composition.flow.artifact_dependency_graph.
@@ -55,7 +59,7 @@ guessed at:
 
 Only the genuinely time-varying, inter-stage values are modeled as
 Reed-typed artifacts: `AircraftStates` (the step's input), `Observations`,
-`ControlCommands`, `Trajectories`, `NextAircraftStates`, `FlightEvents`.
+`ControlCommands`, `Trajectories`, `NextAircraftStates`, `Events`.
 Per-aircraft physical limits (`Aircraft`), pilot assignment
 (`Mapping[AircraftId, Pilot]`), mission input (`OperatingConditions`),
 the perception radius, and `delta_t` do not change mid-step in V1 --
@@ -81,7 +85,7 @@ from loom.nodes.flight_dynamics.control import (
     decide_all,
 )
 from loom.nodes.flight_dynamics.event_detection import (
-    FlightEvents,
+    Events,
     detect_events_from_trajectories,
 )
 from loom.nodes.flight_dynamics.final_state import (
@@ -130,7 +134,7 @@ def build_flow(
     ) -> NextAircraftStates:
         return apply_trajectories_all(states, trajectories)
 
-    def event_detection(trajectories: Trajectories) -> FlightEvents:
+    def event_detection(trajectories: Trajectories) -> Events:
         return detect_events_from_trajectories(trajectories, delta_t)
 
     flow.add(perception)
@@ -151,7 +155,7 @@ def flight_dynamics_step(
     radius: float,
     delta_t: float,
     observability: str | PresentationPolicy | None = "silent",
-) -> tuple[NextAircraftStates, FlightEvents]:
+) -> tuple[AircraftStates, Events]:
     """Advance `states` by one `delta_t`, per this flow's own conceptual
     transition (flight_dynamics_flow_architecture.md, "Purpose"):
 
@@ -181,7 +185,27 @@ def flight_dynamics_step(
     called once per simulation tick should not print by default. Passed
     through unchanged for a caller who wants Reed's own terminal output
     (e.g. a demonstration script).
+
+    Returns a plain `AircraftStates`, not `NextAircraftStates`:
+    `NextAircraftStates` exists purely so Reed accepts Final State's
+    signature (see this module's docstring, point 1) and never needs to
+    leak past this function's boundary -- the architecture's own math
+    does not distinguish X_t and X_{t+delta_t} by type, only by moment in
+    time, and a caller chaining steps needs the result to be directly
+    re-publishable as the next step's `states` without knowing about this
+    flow's internal plumbing. `states` is normalized the same way on the
+    way in, for the same reason: Reed's `Run.publish(...)` dispatches by
+    the exact runtime `type(value)`, not by `isinstance`, so publishing a
+    `NextAircraftStates` value directly -- for example, one returned by a
+    naive earlier version of this function, or fed straight from another
+    step's raw output -- would silently find zero consumers (Perception
+    is registered against `AircraftStates`, not its subclass) and this
+    function would raise below with no committed artifacts at all. This
+    was caught by running an actual multi-step scenario during Slice 9,
+    not anticipated in the abstract.
     """
+    states = AircraftStates(states=tuple(states))
+
     flow = build_flow(
         aircraft=aircraft,
         pilots=pilots,
@@ -193,7 +217,7 @@ def flight_dynamics_step(
     run.publish(states)
 
     next_states_record = run.repository.get_artifact_record(NextAircraftStates)
-    events_record = run.repository.get_artifact_record(FlightEvents)
+    events_record = run.repository.get_artifact_record(Events)
 
     if next_states_record is None or events_record is None:
         raise RuntimeError(
@@ -205,5 +229,5 @@ def flight_dynamics_step(
     next_states = next_states_record.value
     events = events_record.value
     assert isinstance(next_states, NextAircraftStates)
-    assert isinstance(events, FlightEvents)
-    return next_states, events
+    assert isinstance(events, Events)
+    return AircraftStates(states=next_states.states), events
