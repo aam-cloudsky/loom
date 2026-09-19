@@ -252,3 +252,42 @@ def test_car_following_pilot_acceleration_is_planar() -> None:
 def test_longitudinal_direction_rejects_coincident_endpoints() -> None:
     with pytest.raises(ValueError):
         longitudinal_direction(np.zeros(3), np.zeros(3))
+
+
+def test_decide_all_dispatches_each_aircraft_to_its_own_pilot() -> None:
+    """`decide_all` (Slice 8) is a thin fleet-wide wrapper: it must route
+    each aircraft's `Observation` to the `Pilot` assigned to that same
+    aircraft_id, closing over `pilots` rather than exposing it as a Reed
+    artifact -- see control.py's module docstring.
+    """
+    from loom.nodes.flight_dynamics.control import ControlCommands, decide_all
+    from loom.nodes.flight_dynamics.observation import Observations
+    from loom.nodes.flight_dynamics.operating_conditions import OperatingConditions
+
+    aircraft = Aircraft(id="a1", v_max=30.0, a_max=2.0, b_max=3.0)
+    conditions = OperatingConditions(
+        aircraft_id="a1",
+        origin=np.array([0.0, 0.0, 0.0]),
+        destination=np.array([1000.0, 0.0, 0.0]),
+        v_min=1.0,
+    )
+    observation = Observation(
+        own_state=AircraftState(
+            aircraft_id="a1",
+            position=np.array([0.0, 0.0, 0.0]),
+            velocity=np.array([5.0, 0.0, 0.0]),
+        ),
+        neighbors=(),
+        operating_conditions=conditions,
+    )
+    observations = Observations(by_aircraft={"a1": observation})
+    pilot = CarFollowingPilot(aircraft=aircraft)
+
+    commands = decide_all(observations, pilots={"a1": pilot}, delta_t=1.0)
+
+    assert isinstance(commands, ControlCommands)
+    assert len(commands) == 1
+    assert np.allclose(
+        commands["a1"].acceleration,
+        pilot.act(observation, delta_t=1.0).acceleration,
+    )

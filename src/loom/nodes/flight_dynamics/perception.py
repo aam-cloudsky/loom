@@ -30,6 +30,7 @@ with its immediate leader"), made by the pilot in Slice 4
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import MappingProxyType
 
 import numpy as np
 
@@ -65,9 +66,13 @@ def perceive_all(
     radius: float,
 ) -> Observations:
     """Build every aircraft's `Observation` from the same common snapshot."""
-    return {
-        state.aircraft_id: perceive(
-            state.aircraft_id, states, operating_conditions, radius
+    return Observations(
+        by_aircraft=MappingProxyType(
+            {
+                state.aircraft_id: perceive(
+                    state.aircraft_id, states, operating_conditions, radius
+                )
+                for state in states
+            }
         )
-        for state in states
-    }
+    )

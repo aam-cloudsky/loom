@@ -14,11 +14,23 @@ copy of arbitrary Loom internals").
 `lane_direction` is deliberately a derived property, not a stored field: it
 is fully determined by `operating_conditions.origin/destination`, and storing
 it independently would let it silently disagree with them.
+
+`Observations` (Slice 8) wraps the fleet-wide `Mapping[AircraftId,
+Observation]` in its own frozen dataclass rather than exposing the bare
+`Mapping` an earlier version of this module aliased it to. This is required
+by Reed (`reed.composition.flow.artifact_dependency_graph`), which routes
+every artifact by `type(value)`: two different flow artifacts both
+represented as a plain `dict` at runtime -- as `Observations` and Slice 8's
+new `ControlCommands`/`Trajectories` would otherwise be -- are indistinguishable
+to Reed's `ArtifactDependencyGraph`, which would then be unable to tell one
+fleet-wide collection from another. See `flow.py`'s module docstring for the
+full account of this constraint and the parallel fix applied to
+`Trajectories`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -46,4 +58,22 @@ class Observation:
         return displacement / length
 
 
-Observations = Mapping[AircraftId, Observation]
+@dataclass(frozen=True)
+class Observations:
+    """Fleet-wide `Observation` collection produced by `perceive_all` (Slice 8).
+
+    A distinct runtime type (not a bare `Mapping`) so Reed's
+    `ArtifactDependencyGraph` can route it independently of every other
+    fleet-wide collection artifact -- see this module's docstring.
+    """
+
+    by_aircraft: Mapping[AircraftId, Observation]
+
+    def __getitem__(self, aircraft_id: AircraftId) -> Observation:
+        return self.by_aircraft[aircraft_id]
+
+    def __iter__(self) -> Iterator[Observation]:
+        return iter(self.by_aircraft.values())
+
+    def __len__(self) -> int:
+        return len(self.by_aircraft)

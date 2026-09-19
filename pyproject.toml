@@ -51,17 +51,6 @@ select = [
     "RUF",  # ruff-specific
 ]
 
-# Transitional, introduced by Slice 0 decision D0.7, narrowed by Slice 2,
-# removed in Slice 8/9. flow.py is the only remaining architectural sketch:
-# no imports at all, body references stage functions that Slice 8 wires
-# together with Reed. Every other sketch from Slice 0 (input/pilot.py,
-# kinematics/events.py, kinematics/trajectory.py) was completed enough by
-# Slice 2's move -- control.py, event_detection.py, trajectory.py -- to
-# import cleanly; their remaining incompleteness is an explicit
-# NotImplementedError, not a lint error.
-[tool.ruff.lint.per-file-ignores]
-"src/loom/nodes/flight_dynamics/flow.py" = ["F821", "B905"]
-
 [tool.mypy]
 python_version = "3.12"
 files = ["src/loom", "tests"]
@@ -70,6 +59,11 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 no_implicit_optional = true
 strict_equality = true
-# Same transitional exclusion as the ruff per-file-ignores above (D0.7),
-# narrowed by Slice 2 to the one remaining unimportable module.
-exclude = "^src/loom/nodes/flight_dynamics/flow\\.py$"
+
+# `reed` (Loom's Reed dependency, Slice 8) ships no type stubs and no
+# py.typed marker -- the standard mypy remedy for an untyped third-party
+# dependency (https://mypy.readthedocs.io/en/stable/running_mypy.html
+# #missing-imports), not a Loom-specific exclusion.
+[[tool.mypy.overrides]]
+module = "reed.*"
+ignore_missing_imports = true

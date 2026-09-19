@@ -17,16 +17,11 @@ import pytest
 import loom
 
 # Modules that cannot be imported, recorded by Slice 0 decision D0.7. Each
-# entry must be removed from this tuple by the slice that completes the module.
-#
-# The first three are architectural sketches: no imports at all, bodies `...`.
-# `trajectory` is NOT a sketch -- it holds a complete `Trajectory` dataclass and
-# a working `apply_trajectory` body, and only fails to import because
-# `AircraftState` and `dataclasses.replace` were never imported. Slice 6 must
-# inspect and reuse it rather than rewrite it.
-SKETCH_MODULES = (
-    "loom.nodes.flight_dynamics.flow",
-)
+# entry was removed from this tuple by the slice that completed the module;
+# `flow.py` (Slice 8, Reed flow composition) was the last one, so this tuple
+# is now empty. Kept, rather than deleted, so a future transitional sketch
+# has an established place to be tracked the same way.
+SKETCH_MODULES: tuple[str, ...] = ()
 
 
 def _module_names() -> list[str]:

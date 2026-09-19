@@ -20,15 +20,26 @@ acceleration `control.py` commands. `v_max`, however, is a hardware limit
 of `Aircraft` itself and is enforced here directly, by rescaling velocity
 magnitude rather than by clamping component-wise, so direction is
 preserved.
+
+`propagate_all` (Slice 8) is the fleet-wide counterpart to `propagate`,
+added for Reed flow composition (`flow.py`). `aircraft` (per-aircraft
+physical limits) is closed-over configuration, not a Reed-typed artifact:
+V1 does not change an aircraft's physical limits mid-flow, so there is no
+time-varying "fleet configuration" artifact for Reed to route -- only
+`AircraftStates` and `ControlCommands`, which do change every step, are
+modeled as Reed artifacts here.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
+
 import numpy as np
 
-from loom.models.aircraft import Aircraft, AircraftState
-from loom.nodes.flight_dynamics.control import ControlCommand
-from loom.nodes.flight_dynamics.trajectory import Trajectory
+from loom.models.aircraft import Aircraft, AircraftId, AircraftState, AircraftStates
+from loom.nodes.flight_dynamics.control import ControlCommand, ControlCommands
+from loom.nodes.flight_dynamics.trajectory import Trajectories, Trajectory
 
 
 def new_position(
@@ -88,4 +99,33 @@ def propagate(
         initial_velocity=state.velocity,
         final_position=final_position,
         final_velocity=final_velocity,
+    )
+
+
+def propagate_all(
+    states: AircraftStates,
+    commands: ControlCommands,
+    aircraft: Mapping[AircraftId, Aircraft],
+    delta_t: float,
+) -> Trajectories:
+    """Propagate every aircraft in `states` by one step (Slice 8).
+
+    `aircraft` is closed-over configuration -- see this module's
+    docstring. Each aircraft is propagated independently from the same
+    `states`/`commands` snapshot; this function introduces no coupling
+    between aircraft beyond what `commands` (already decided per aircraft
+    from a common observation snapshot, invariant I1) already carries.
+    """
+    return Trajectories(
+        by_aircraft=MappingProxyType(
+            {
+                state.aircraft_id: propagate(
+                    state=state,
+                    aircraft=aircraft[state.aircraft_id],
+                    command=commands[state.aircraft_id],
+                    delta_t=delta_t,
+                )
+                for state in states
+            }
+        )
     )

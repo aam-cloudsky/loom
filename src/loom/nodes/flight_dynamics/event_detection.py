@@ -36,17 +36,32 @@ Aircraft are modeled as point particles throughout Loom (no radius field
 exists anywhere in `loom.models`), so "collision" here means the CPA
 distance falling within `COLLISION_TOLERANCE` of zero, not within some
 invented physical size.
+
+`FlightEvents` and `detect_events_from_trajectories` (Slice 8) are the
+Reed-flow-facing counterpart to `detect_events`, added for flow
+composition (`flow.py`). `detect_events` itself is unchanged: it keeps
+consuming a plain `tuple[Trajectory, ...]`, matching its existing Slice 7
+tests. `FlightEvents` exists because Reed
+(`reed.composition.flow.artifact_dependency_graph.ArtifactDependencyGraph`)
+routes flow artifacts by `type(value)`, and a bare `tuple[FlightEvent,
+...]` return value is, at runtime, plain `tuple` -- no different from any
+other tuple-shaped value. Wrapping it in its own frozen dataclass keeps
+this artifact's identity unambiguous and consistent with `Observations`/
+`ControlCommands`/`Trajectories` (see `observation.py`'s module
+docstring), even though no other node in this V1 flow happens to produce
+a bare tuple today.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
 
 from loom.models.aircraft import AircraftId
-from loom.nodes.flight_dynamics.trajectory import Trajectory
+from loom.nodes.flight_dynamics.trajectory import Trajectories, Trajectory
 
 COLLISION_TOLERANCE = 1e-6
 
@@ -105,3 +120,33 @@ def detect_events(
                     CollisionEvent(aircraft_ids=pair, time_offset=time_offset)
                 )
     return tuple(events)
+
+
+@dataclass(frozen=True)
+class FlightEvents:
+    """Fleet-wide `FlightEvent` collection produced by
+    `detect_events_from_trajectories` (Slice 8).
+
+    A distinct runtime type (not a bare `tuple`) -- see this module's
+    docstring.
+    """
+
+    events: tuple[FlightEvent, ...]
+
+    def __iter__(self) -> Iterator[FlightEvent]:
+        return iter(self.events)
+
+    def __len__(self) -> int:
+        return len(self.events)
+
+
+def detect_events_from_trajectories(
+    trajectories: Trajectories, delta_t: float
+) -> FlightEvents:
+    """Reed-flow-facing wrapper around `detect_events` (Slice 8).
+
+    Unwraps `trajectories` into the plain tuple `detect_events` already
+    expects, and wraps its result into `FlightEvents`. No detection logic
+    lives here -- see `detect_events` for that.
+    """
+    return FlightEvents(events=detect_events(tuple(trajectories), delta_t))

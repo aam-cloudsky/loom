@@ -11,19 +11,33 @@ that resolution, not a fresh derivation.
 Every function below is pure and stateless: no aircraft mutation, no shared
 state (invariant I3: pilot decides, it does not propagate physics; I4:
 pilots consume `Observation`, not Loom's internal representation).
+
+`ControlCommands` and `decide_all` (Slice 8) are the fleet-wide counterpart
+to `CarFollowingPilot.act`, added for Reed flow composition
+(`flow.py`). `ControlCommands` is its own frozen dataclass, not a bare
+`Mapping[AircraftId, ControlCommand]`, for the same reason `Observations`
+and `Trajectories` are (see `observation.py`'s module docstring): Reed
+routes flow artifacts by `type(value)`, so every fleet-wide collection
+needs a distinct runtime type. `Pilot` selection (which `Pilot` decides for
+which aircraft) is closed-over configuration supplied to `decide_all`, not
+a Reed-typed artifact -- V1 does not change which policy governs an
+aircraft mid-flow, so there is no time-varying "pilot assignment" artifact
+for Reed to route.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Protocol
 
 import numpy as np
 
-from loom.models.aircraft import Aircraft, AircraftState
+from loom.models.aircraft import Aircraft, AircraftId, AircraftState
 from loom.models.geometry import require_planar
-from loom.nodes.flight_dynamics.observation import Observation
+from loom.nodes.flight_dynamics.observation import Observation, Observations
 
 
 @dataclass(frozen=True)
@@ -300,3 +314,52 @@ class CarFollowingPilot:
             )
 
         return ControlCommand(acceleration=longitudinal_acceleration * direction)
+
+
+# --------------------------------------------------------------------------
+# Fleet-wide control (Slice 8: Reed flow composition, `flow.py`).
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ControlCommands:
+    """Fleet-wide `ControlCommand` collection produced by `decide_all`.
+
+    A distinct runtime type (not a bare `Mapping`) so Reed's
+    `ArtifactDependencyGraph` can route it independently of every other
+    fleet-wide collection artifact -- see this module's docstring.
+    """
+
+    by_aircraft: Mapping[AircraftId, ControlCommand]
+
+    def __getitem__(self, aircraft_id: AircraftId) -> ControlCommand:
+        return self.by_aircraft[aircraft_id]
+
+    def __iter__(self) -> Iterator[ControlCommand]:
+        return iter(self.by_aircraft.values())
+
+    def __len__(self) -> int:
+        return len(self.by_aircraft)
+
+
+def decide_all(
+    observations: Observations,
+    pilots: Mapping[AircraftId, Pilot],
+    delta_t: float,
+) -> ControlCommands:
+    """Ask every aircraft's `Pilot` to decide from its own `Observation`.
+
+    `pilots` is closed-over configuration (which policy governs which
+    aircraft), not a Reed-typed artifact -- see this module's docstring.
+    Each pilot decides independently from `observations`, which was built
+    from one common `AircraftStates` snapshot (invariant I1); this
+    function introduces no additional coupling between pilots.
+    """
+    return ControlCommands(
+        by_aircraft=MappingProxyType(
+            {
+                aircraft_id: pilots[aircraft_id].act(observation, delta_t)
+                for aircraft_id, observation in observations.by_aircraft.items()
+            }
+        )
+    )

@@ -96,3 +96,30 @@ def test_empty_trajectories_no_events() -> None:
 def test_single_trajectory_no_events() -> None:
     a = _trajectory("a", [0, 0, 0], [10, 0, 0])
     assert detect_events((a,), delta_t=1.0) == ()
+
+
+def test_detect_events_from_trajectories_wraps_detect_events() -> None:
+    """`detect_events_from_trajectories` (Slice 8) must unwrap `Trajectories`
+    into the same tuple `detect_events` already expects and wrap the result
+    into `FlightEvents` -- reusing the head-on-crossing scenario from
+    `test_head_on_crossing_detected_at_midpoint` above, whose expected
+    values are already hand-computed there.
+    """
+    from loom.nodes.flight_dynamics.event_detection import (
+        FlightEvents,
+        detect_events_from_trajectories,
+    )
+    from loom.nodes.flight_dynamics.trajectory import Trajectories
+
+    a = _trajectory("a", [0, 0, 0], [10, 0, 0])
+    b = _trajectory("b", [10, 0, 0], [0, 0, 0])
+    trajectories = Trajectories(by_aircraft={"a": a, "b": b})
+
+    events = detect_events_from_trajectories(trajectories, delta_t=2.0)
+
+    assert isinstance(events, FlightEvents)
+    assert len(events) == 1
+    event = next(iter(events))
+    assert isinstance(event, CollisionEvent)
+    assert event.aircraft_ids == ("a", "b")
+    assert event.time_offset == pytest.approx(1.0)
