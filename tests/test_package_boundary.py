@@ -23,11 +23,10 @@ import loom
 
 SRC = pathlib.Path(loom.__file__).parent
 
-# The one V1 module allowed to depend on the quarantined package, recorded by
-# Slice 1 decision D1.2. It operates on the pre-V1 mutable `Aircraft` because
-# `propagate` has not been decomposed yet. Slices 4 and 5 remove this edge and
-# must delete this constant in the same change.
-TRANSITIONAL_LEGACY_DEPENDENT = "loom.nodes.flight_dynamics.kinematics"
+# Slice 1 recorded one transitional exception here (kinematics.py depending
+# on loom.legacy.aircraft.Aircraft, because propagate() had not been
+# decomposed yet). Slice 5 removed it: kinematics.py now imports only
+# loom.models. No V1 module may depend on loom.legacy any more.
 
 
 def _modules() -> dict[str, pathlib.Path]:
@@ -74,13 +73,12 @@ def test_legacy_is_self_contained() -> None:
     assert {name: edges for name, edges in offenders.items() if edges} == {}
 
 
-def test_only_kinematics_depends_on_legacy() -> None:
-    """Exactly one V1 module may import `loom.legacy`, and it is kinematics.
+def test_no_v1_module_depends_on_legacy() -> None:
+    """No module outside `loom.legacy` may import it.
 
-    This guard is deliberately two-sided. It fails if a second V1 module
-    acquires the dependency, and it also fails once Slice 5 removes the last
-    one, which forces `TRANSITIONAL_LEGACY_DEPENDENT` to be deleted rather
-    than left behind as a stale exemption.
+    Slice 1 recorded one transitional exception (kinematics.py); Slice 5
+    removed it by decomposing `propagate()`. This test now enforces the
+    dependency direction with no exception at all.
     """
     dependents = sorted(
         name
@@ -88,7 +86,7 @@ def test_only_kinematics_depends_on_legacy() -> None:
         if not name.startswith("loom.legacy")
         and any(i.startswith("loom.legacy") for i in _loom_imports(path))
     )
-    assert dependents == [TRANSITIONAL_LEGACY_DEPENDENT]
+    assert dependents == []
 
 
 def test_models_has_no_loom_dependencies() -> None:

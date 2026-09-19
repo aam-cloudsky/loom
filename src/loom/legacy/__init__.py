@@ -18,9 +18,9 @@ here only so that ``Lane``, ``Droneport`` and ``Mission`` remain runnable.
 Invariants, enforced by ``tests/test_package_boundary.py``:
 
 * nothing in this package imports any ``loom`` module outside this package;
-* nothing outside this package imports it, with one transitional exception --
-  ``nodes/flight_dynamics/kinematics/kinematics.py``, which still operates on
-  the god-object and is decomposed by Slices 4 and 5.
+* nothing outside this package imports it. (Slice 1 recorded one
+  transitional exception, ``kinematics.py``, which still operated on the
+  god-object; Slice 5 removed it once ``propagate()`` was decomposed.)
 
 This package is closed: no slice of the flight-dynamics plan adds to it.
 """
