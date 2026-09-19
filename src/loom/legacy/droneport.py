@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
-    from loom.states.aircraft import Aircraft
+    from loom.legacy.aircraft import Aircraft
 
 
 @dataclass

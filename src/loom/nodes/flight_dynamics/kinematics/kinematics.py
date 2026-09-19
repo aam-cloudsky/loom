@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from loom.states.aircraft import Aircraft
+from loom.legacy.aircraft import Aircraft
 
 
 def new_position(

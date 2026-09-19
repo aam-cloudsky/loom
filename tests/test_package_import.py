@@ -52,7 +52,7 @@ def test_loom_is_a_regular_package() -> None:
 def test_package_tree_is_discoverable() -> None:
     """Walking the package must find the modules Slice 0 expects to exist."""
     names = set(_module_names())
-    assert "loom.states.aircraft" in names
+    assert "loom.legacy.aircraft" in names
     assert "loom.nodes.flight_dynamics.kinematics.kinematics" in names
 
 
@@ -83,17 +83,17 @@ def test_sketch_modules_are_known_incomplete(module_name: str) -> None:
 
 
 def test_state_import_cycle_is_broken() -> None:
-    """Importing any state module first must not raise.
+    """Importing any quarantined state module first must not raise.
 
-    ``lane`` imports ``mission`` at runtime for ``MissionType``; ``mission``,
-    ``aircraft`` and ``droneport`` reference each other only under
-    ``TYPE_CHECKING``. Importing each one first exercises every entry point
-    into the former cycle.
+    ``legacy.lane`` imports ``legacy.mission`` at runtime for ``MissionType``;
+    ``mission``, ``aircraft`` and ``droneport`` reference each other only
+    under ``TYPE_CHECKING``. Importing each one first exercises every entry
+    point into the former cycle.
     """
     for entry_point in (
-        "loom.states.aircraft",
-        "loom.states.droneport",
-        "loom.states.lane",
-        "loom.states.mission",
+        "loom.legacy.aircraft",
+        "loom.legacy.droneport",
+        "loom.legacy.lane",
+        "loom.legacy.mission",
     ):
         importlib.import_module(entry_point)

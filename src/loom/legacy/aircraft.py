@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
-    from loom.states.mission import Mission
+    from loom.legacy.mission import Mission
 
 
 class FlightPhase(Enum):

@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from loom.states.mission import MissionType
+from loom.legacy.mission import MissionType
 
 if TYPE_CHECKING:
-    from loom.states.aircraft import Aircraft
+    from loom.legacy.aircraft import Aircraft
 
 
 class LaneStatus(Enum):
