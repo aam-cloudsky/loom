@@ -29,7 +29,7 @@ def _conditions(aircraft_id: str) -> OperatingConditions:
         origin=np.array([0.0, 0.0, 0.0]),
         destination=np.array([100.0, 0.0, 0.0]),
         v_min=1.0,
-        longitudinal_separation=5.0,
+        separation_gain=1.2,
     )
 
 

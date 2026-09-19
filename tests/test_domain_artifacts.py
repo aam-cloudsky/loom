@@ -14,7 +14,7 @@ import pytest
 
 from loom.models.aircraft import Aircraft, AircraftState, AircraftStates
 from loom.models.geometry import require_planar
-from loom.nodes.flight_dynamics.control import CarFollowingPilot, ControlCommand
+from loom.nodes.flight_dynamics.control import ControlCommand
 from loom.nodes.flight_dynamics.event_detection import detect_events
 from loom.nodes.flight_dynamics.observation import Observation
 from loom.nodes.flight_dynamics.operating_conditions import (
@@ -72,7 +72,7 @@ def test_observation_lane_direction_is_derived() -> None:
         origin=np.array([0.0, 0.0, 0.0]),
         destination=np.array([10.0, 0.0, 0.0]),
         v_min=1.0,
-        longitudinal_separation=5.0,
+        separation_gain=1.2,
     )
     observation = Observation(
         own_state=_state("a1", 0.0),
@@ -83,26 +83,14 @@ def test_observation_lane_direction_is_derived() -> None:
     assert observation.operating_conditions.priority == PackagePriority.NORMAL
 
 
-def test_pilot_and_event_detection_stubs_fail_loudly() -> None:
-    """Incomplete stages raise NotImplementedError, never silently return None.
+def test_event_detection_stub_fails_loudly() -> None:
+    """`detect_events` raises NotImplementedError, never silently returns None.
 
-    This is the Slice 2 equivalent of Slice 0's self-expiring sketch test:
-    when Slice 4 completes `CarFollowingPilot.act`, or Slice 7 completes
-    `detect_events`, this test starts failing and forces itself to be
-    updated in the same change.
+    Self-expiring: when Slice 7 completes `detect_events`, this test starts
+    failing and forces itself to be updated in the same change.
+    `CarFollowingPilot` was the other stub covered here; it was completed in
+    Slice 4 and is now tested in tests/test_control.py instead.
     """
-    conditions = OperatingConditions(
-        aircraft_id="a1",
-        origin=np.array([0.0, 0.0, 0.0]),
-        destination=np.array([10.0, 0.0, 0.0]),
-        v_min=1.0,
-        longitudinal_separation=5.0,
-    )
-    observation = Observation(
-        own_state=_state("a1", 0.0), neighbors=(), operating_conditions=conditions
-    )
-    with pytest.raises(NotImplementedError):
-        CarFollowingPilot().act(observation, delta_t=1.0)
     with pytest.raises(NotImplementedError):
         detect_events((), delta_t=1.0)
 
