@@ -26,9 +26,6 @@ import loom
 # inspect and reuse it rather than rewrite it.
 SKETCH_MODULES = (
     "loom.nodes.flight_dynamics.flow",
-    "loom.nodes.flight_dynamics.input.pilot",
-    "loom.nodes.flight_dynamics.kinematics.events",
-    "loom.nodes.flight_dynamics.kinematics.trajectory",
 )
 
 
@@ -53,7 +50,7 @@ def test_package_tree_is_discoverable() -> None:
     """Walking the package must find the modules Slice 0 expects to exist."""
     names = set(_module_names())
     assert "loom.legacy.aircraft" in names
-    assert "loom.nodes.flight_dynamics.kinematics.kinematics" in names
+    assert "loom.nodes.flight_dynamics.kinematics" in names
 
 
 @pytest.mark.parametrize(

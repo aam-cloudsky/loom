@@ -51,20 +51,16 @@ select = [
     "RUF",  # ruff-specific
 ]
 
-# Transitional, introduced by Slice 0 decision D0.7 and removed in Slice 9.
-# These four modules cannot be imported, so they cannot be linted meaningfully
-# yet. Slices 2-8 replace or complete them.
-#   flow.py, input/pilot.py, kinematics/events.py
-#       architectural sketches: no imports at all, bodies are `...`
-#   kinematics/trajectory.py
-#       PARTIALLY CORRECT, not a sketch: it has a complete `Trajectory`
-#       dataclass and a real `apply_trajectory` body. Only `AircraftState`
-#       and `dataclasses.replace` were never imported. Slice 6 must reuse it.
+# Transitional, introduced by Slice 0 decision D0.7, narrowed by Slice 2,
+# removed in Slice 8/9. flow.py is the only remaining architectural sketch:
+# no imports at all, body references stage functions that Slice 8 wires
+# together with Reed. Every other sketch from Slice 0 (input/pilot.py,
+# kinematics/events.py, kinematics/trajectory.py) was completed enough by
+# Slice 2's move -- control.py, event_detection.py, trajectory.py -- to
+# import cleanly; their remaining incompleteness is an explicit
+# NotImplementedError, not a lint error.
 [tool.ruff.lint.per-file-ignores]
 "src/loom/nodes/flight_dynamics/flow.py" = ["F821", "B905"]
-"src/loom/nodes/flight_dynamics/input/pilot.py" = ["F821"]
-"src/loom/nodes/flight_dynamics/kinematics/events.py" = ["F821"]
-"src/loom/nodes/flight_dynamics/kinematics/trajectory.py" = ["F821"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -74,5 +70,6 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 no_implicit_optional = true
 strict_equality = true
-# Same transitional exclusion as the ruff per-file-ignores above (D0.7).
-exclude = "^src/loom/nodes/flight_dynamics/(flow|input/pilot|kinematics/(events|trajectory))\\.py$"
+# Same transitional exclusion as the ruff per-file-ignores above (D0.7),
+# narrowed by Slice 2 to the one remaining unimportable module.
+exclude = "^src/loom/nodes/flight_dynamics/flow\\.py$"

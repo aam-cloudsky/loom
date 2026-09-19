@@ -27,7 +27,7 @@ SRC = pathlib.Path(loom.__file__).parent
 # Slice 1 decision D1.2. It operates on the pre-V1 mutable `Aircraft` because
 # `propagate` has not been decomposed yet. Slices 4 and 5 remove this edge and
 # must delete this constant in the same change.
-TRANSITIONAL_LEGACY_DEPENDENT = "loom.nodes.flight_dynamics.kinematics.kinematics"
+TRANSITIONAL_LEGACY_DEPENDENT = "loom.nodes.flight_dynamics.kinematics"
 
 
 def _modules() -> dict[str, pathlib.Path]:
@@ -91,18 +91,22 @@ def test_only_kinematics_depends_on_legacy() -> None:
     assert dependents == [TRANSITIONAL_LEGACY_DEPENDENT]
 
 
-@pytest.mark.skipif(
-    not (SRC / "models").exists(),
-    reason="loom.models is created by Slice 2",
-)
 def test_models_has_no_loom_dependencies() -> None:
-    """`loom.models` is the root of the dependency graph and imports nothing."""
+    """`loom.models` is the root of the dependency graph.
+
+    It may import within itself (e.g. `aircraft.py` importing `geometry.py`)
+    but nothing outside `loom.models`.
+    """
     offenders = {
-        name: sorted(_loom_imports(path))
+        name: sorted(
+            imported
+            for imported in _loom_imports(path)
+            if not imported.startswith("loom.models")
+        )
         for name, path in _modules().items()
-        if name.startswith("loom.models") and _loom_imports(path)
+        if name.startswith("loom.models")
     }
-    assert offenders == {}
+    assert {name: edges for name, edges in offenders.items() if edges} == {}
 
 
 @pytest.mark.parametrize(
