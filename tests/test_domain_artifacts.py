@@ -1,10 +1,13 @@
 """Contract tests for the Slice 2 domain artifacts.
 
 Covers: the planarity invariant (Z locked at 0 for V1, project owner's
-decision), `AircraftStates` snapshot lookup, `Observation.lane_direction`
-as a derived value, and that the three completed-but-incomplete stages
-(`CarFollowingPilot.act`, `detect_events`) fail loudly rather than
-silently returning ``None``.
+decision), `AircraftStates` snapshot lookup, and `Observation.lane_direction`
+as a derived value.
+
+`CarFollowingPilot.act` and `detect_events` were originally self-expiring
+stubs here (raising `NotImplementedError`); both are now fully implemented
+and tested in tests/test_control.py and tests/test_event_detection.py
+respectively.
 """
 
 from __future__ import annotations
@@ -15,7 +18,6 @@ import pytest
 from loom.models.aircraft import Aircraft, AircraftState, AircraftStates
 from loom.models.geometry import require_planar
 from loom.nodes.flight_dynamics.control import ControlCommand
-from loom.nodes.flight_dynamics.event_detection import detect_events
 from loom.nodes.flight_dynamics.observation import Observation
 from loom.nodes.flight_dynamics.operating_conditions import (
     OperatingConditions,
@@ -81,18 +83,6 @@ def test_observation_lane_direction_is_derived() -> None:
     )
     assert np.allclose(observation.lane_direction, [1.0, 0.0, 0.0])
     assert observation.operating_conditions.priority == PackagePriority.NORMAL
-
-
-def test_event_detection_stub_fails_loudly() -> None:
-    """`detect_events` raises NotImplementedError, never silently returns None.
-
-    Self-expiring: when Slice 7 completes `detect_events`, this test starts
-    failing and forces itself to be updated in the same change.
-    `CarFollowingPilot` was the other stub covered here; it was completed in
-    Slice 4 and is now tested in tests/test_control.py instead.
-    """
-    with pytest.raises(NotImplementedError):
-        detect_events((), delta_t=1.0)
 
 
 def test_aircraft_is_stable_identity_only() -> None:
