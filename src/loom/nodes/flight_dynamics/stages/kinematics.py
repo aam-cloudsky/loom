@@ -38,8 +38,8 @@ from types import MappingProxyType
 import numpy as np
 
 from loom.models.aircraft import Aircraft, AircraftId, AircraftState, AircraftStates
-from loom.nodes.flight_dynamics.control import ControlCommand, ControlCommands
-from loom.nodes.flight_dynamics.trajectory import Trajectories, Trajectory
+from loom.nodes.flight_dynamics.artifacts.control import ControlCommand, ControlCommands
+from loom.nodes.flight_dynamics.artifacts.trajectory import Trajectories, Trajectory
 
 
 def new_position(
@@ -91,7 +91,8 @@ def propagate(
         state.position, state.velocity, command.acceleration, delta_t
     )
     final_velocity = _clamp_speed(
-        new_velocity(state.velocity, command.acceleration, delta_t), aircraft.v_max
+        new_velocity(state.velocity, command.acceleration,
+                     delta_t), aircraft.v_max
     )
     return Trajectory(
         aircraft_id=state.aircraft_id,

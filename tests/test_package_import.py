@@ -45,7 +45,7 @@ def test_package_tree_is_discoverable() -> None:
     """Walking the package must find the modules Slice 0 expects to exist."""
     names = set(_module_names())
     assert "loom.legacy.aircraft" in names
-    assert "loom.nodes.flight_dynamics.kinematics" in names
+    assert "loom.nodes.flight_dynamics.stages.kinematics" in names
 
 
 @pytest.mark.parametrize(

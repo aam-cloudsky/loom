@@ -1,141 +1,172 @@
-"""`FlightDynamicsFlow`: wires Slices 3-7 together with Reed (Slice 8).
+"""Flight Dynamics flow composition.
 
-Implements flight_dynamics_flow_architecture.md's proposed dataflow:
+This module declares the computational graph used to advance aircraft
+flight dynamics over one simulation step.
 
-    AircraftStates -> Perception -> Control -> Kinematics
-    AircraftStates ---------------------------> Final State
-    Kinematics/Trajectories ------------------> Final State
-    Kinematics/Trajectories ------------------> Event Detection
+The Flow is declarative and stateless. Runtime inputs such as aircraft
+states, pilots, operating conditions, perception configuration, and the
+simulation time step are fed to a Reed `Session` by
+`flight_dynamics_step` (or by any other caller building its own
+`Session` over `build_flow()`, e.g. `examples/flight_dynamics_viewer`).
 
-as a `reed.Flow`: `AircraftStates -[Perception]-> Observations
--[Control]-> ControlCommands -[Kinematics]-> Trajectories`, with
-`Trajectories` joined against the original `AircraftStates` at
-`[Final State] -> NextAircraftStates` and independently consumed by
-`[Event Detection] -> Events`.
+The graph is:
 
-## Two Reed constraints this design works around
+    AircraftStates ───────────────┐
+    OperatingConditionsSet ───────┼──► Perception ──► Observations
+    PerceptionConfig ─────────────┘
 
-Both were discovered by inspecting `reed`'s actual source (per AGENTS.md's
-source-of-truth precedence and the external research protocol), not
-guessed at:
+    Observations ─────────────────┐
+    Pilots ───────────────────────┼──► Control ──► ControlCommands
+    DeltaT ────────────────────────┘
 
-1.  **Self-flow is a hard error, not a style question.**
-    `reed.composition.node.domain_signature.DomainNodeSignatureParser.
-    _validate_self_flow` raises `TypeError` at `Flow.add(...)` time if a
-    node's produced type is also one of its consumed types
-    (architectural_invariants.md #11). Final State must consume the
-    common `AircraftStates` snapshot (the flow architecture doc: "The
-    same AircraftStates snapshot must feed both Perception and Final
-    State") while producing the *next* snapshot -- reusing
-    `AircraftStates` as both would be self-flow. `final_state.py`'s
-    `NextAircraftStates` (a trivial, field-free subclass) resolves this:
-    it is a distinct runtime type, so Reed accepts it, and -- correctly
-    for this flow's own scope -- nothing inside this Flow consumes it, so
-    `Run.publish(...)`'s automatic propagation cascade
-    (`reed.execution.run.Run.publish`) does not loop the simulation
-    forward on its own. Multi-step orchestration belongs to whatever
-    calls `flight_dynamics_step` repeatedly, not to this flow
-    (flight_dynamics_flow_architecture.md, "Ownership boundary": this
-    flow does not own "simulation-clock advancement" or "global
-    orchestration"). `NextAircraftStates` is internal plumbing only --
-    `flight_dynamics_step` converts back to plain `AircraftStates` before
-    returning, so a caller chaining steps never has to think about it
-    (see that function's own docstring for why this conversion is not
-    merely tidiness but required correctness).
+    AircraftStates ───────────────┐
+    AircraftFleet ────────────────┼──► Kinematics ──► Trajectories
+    ControlCommands ──────────────┤
+    DeltaT ────────────────────────┘
 
-2.  **Reed routes every artifact by `type(value)`, not by a declared
-    annotation.** `reed.composition.flow.artifact_dependency_graph.
-    ArtifactDependencyGraph` keys producers/consumers by the *runtime*
-    type of the value a node returns. Every fleet-wide collection this
-    flow moves between stages (`Observations`, `ControlCommands`,
-    `Trajectories`) was, before this slice, a bare `Mapping` type alias --
-    at runtime, plain `dict`, indistinguishable from any other
-    `dict`-shaped artifact. `observation.py`, `control.py`, `trajectory.py`
-    and `event_detection.py` each now define their fleet-wide collection
-    as its own frozen dataclass for exactly this reason (see
-    `observation.py`'s module docstring for the fullest account).
+    AircraftStates ───────────────┐
+    Trajectories ─────────────────┴──► Final State ──► NextAircraftStates
 
-## What is a Reed artifact here, and what is closed-over configuration
+    Trajectories ────────────────────► Event Detection ──► Events
 
-Only the genuinely time-varying, inter-stage values are modeled as
-Reed-typed artifacts: `AircraftStates` (the step's input), `Observations`,
-`ControlCommands`, `Trajectories`, `NextAircraftStates`, `Events`.
-Per-aircraft physical limits (`Aircraft`), pilot assignment
-(`Mapping[AircraftId, Pilot]`), mission input (`OperatingConditions`),
-the perception radius, and `delta_t` do not change mid-step in V1 --
-flight_dynamics_flow_architecture.md's own diagram already treats
-`Pilot(s)` and `delta_t` as external inputs to specific stages, not
-values that flow node-to-node. `build_flow` closes each node function
-over this configuration instead of inventing a "fleet configuration"
-Reed artifact no completed slice requires
-(not_to_do.md: prefer "the smallest complete transition").
+Each stage declares its dependencies through its typed function signature.
+Reed derives the artifact dependency graph from these types.
+
+## `Sampled` inputs (Slice 10)
+
+`AircraftFleet`, `Pilots`, `OperatingConditionsSet`, `PerceptionConfig`
+and `DeltaT` do not change from one simulation step to the next within
+one scenario (`docs/flight_dynamics_docs/implementation_state.md`,
+"Key decisions already made") -- only `AircraftStates` does. Every node
+below that consumes one of these five types marks it
+`Annotated[T, Sampled]`: under Reed's default `ALL_INPUTS_CHANGED`
+policy, a `Sampled` consumed type still has to be fed at least once
+(`Session._is_fully_covered`) but its arrival never marks the node
+fresh (`Session._record_input`) and is never required to be fresh again
+for the node to re-fire. `AircraftStates` (and, downstream, the values
+the flow itself produces each cascade -- `Observations`,
+`ControlCommands`, `Trajectories`) are deliberately left as plain,
+unmarked (TRIGGERING) parameters: they are exactly what should mark a
+node fresh again on every step.
+
+This is what makes the intended calling pattern correct: feed the five
+`Sampled` artifacts once, then call `session.invoke(states)` (or
+`session.feed(states); session.push()`) once per simulation step --
+without this, a caller holding one `Session` open across many steps
+would have to re-feed every input on every step for
+`ALL_INPUTS_CHANGED` to re-fire anything, defeating the point of a
+long-lived `Session`. `flight_dynamics_step` below does exactly this,
+once per call (a fresh `Session` every call, so re-feeding is not an
+issue there either way); `examples/flight_dynamics_viewer`'s driver
+does it once for a whole multi-step run.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Annotated
 
-from reed import Flow
-from reed.observability.presentation import PresentationPolicy
+from reed import Flow, Sampled
 
 from loom.models.aircraft import Aircraft, AircraftId, AircraftStates
-from loom.nodes.flight_dynamics.control import (
+from loom.models.operating_conditions import OperatingConditions
+from loom.nodes.flight_dynamics.artifacts.control import (
     ControlCommands,
-    Pilot,
-    decide_all,
 )
-from loom.nodes.flight_dynamics.event_detection import (
-    Events,
+from loom.nodes.flight_dynamics.artifacts.events import Events
+from loom.nodes.flight_dynamics.artifacts.inputs import (
+    AircraftFleet,
+    DeltaT,
+    OperatingConditionsSet,
+    PerceptionConfig,
+    Pilots,
+)
+from loom.nodes.flight_dynamics.artifacts.observation import Observations
+from loom.nodes.flight_dynamics.artifacts.state import NextAircraftStates
+from loom.nodes.flight_dynamics.artifacts.trajectory import Trajectories
+from loom.nodes.flight_dynamics.stages.control import decide_all
+from loom.nodes.flight_dynamics.stages.event_detection import (
     detect_events_from_trajectories,
 )
-from loom.nodes.flight_dynamics.final_state import (
-    NextAircraftStates,
+from loom.nodes.flight_dynamics.stages.final_state import (
     apply_trajectories_all,
 )
-from loom.nodes.flight_dynamics.kinematics import propagate_all
-from loom.nodes.flight_dynamics.observation import Observations
-from loom.nodes.flight_dynamics.operating_conditions import OperatingConditions
-from loom.nodes.flight_dynamics.perception import perceive_all
-from loom.nodes.flight_dynamics.trajectory import Trajectories
+from loom.nodes.flight_dynamics.stages.kinematics import (
+    propagate_all,
+)
+from loom.nodes.flight_dynamics.stages.perception import (
+    perceive_all,
+)
+from loom.pilots import Pilot
 
 
-def build_flow(
-    *,
-    aircraft: Mapping[AircraftId, Aircraft],
-    pilots: Mapping[AircraftId, Pilot],
-    operating_conditions: Mapping[AircraftId, OperatingConditions],
-    radius: float,
-    delta_t: float,
-) -> Flow:
-    """Compose one `FlightDynamicsFlow` bound to this step's configuration.
+def perception(
+    states: AircraftStates,
+    operating_conditions: Annotated[OperatingConditionsSet, Sampled],
+    config: Annotated[PerceptionConfig, Sampled],
+) -> Observations:
+    """Build pilot observations from the current aircraft-state snapshot."""
+    return perceive_all(
+        states=states,
+        operating_conditions=operating_conditions.by_aircraft,
+        radius=config.radius,
+    )
 
-    Every registered node closes over `aircraft`/`pilots`/
-    `operating_conditions`/`radius`/`delta_t` -- see this module's
-    docstring for why those are configuration, not Reed artifacts. Each
-    node function is otherwise a thin adapter onto an already-implemented,
-    already-tested pure function (`perceive_all`, `decide_all`,
-    `propagate_all`, `apply_trajectories_all`,
-    `detect_events_from_trajectories`); no decision logic is duplicated
-    here.
-    """
+
+def control(
+    observations: Observations,
+    pilots: Annotated[Pilots, Sampled],
+    delta_t: Annotated[DeltaT, Sampled],
+) -> ControlCommands:
+    """Evaluate each pilot against its current observation."""
+    return decide_all(
+        observations=observations,
+        pilots=pilots.by_aircraft,
+        delta_t=delta_t.seconds,
+    )
+
+
+def kinematics(
+    states: AircraftStates,
+    commands: ControlCommands,
+    aircraft: Annotated[AircraftFleet, Sampled],
+    delta_t: Annotated[DeltaT, Sampled],
+) -> Trajectories:
+    """Propagate aircraft according to the issued control commands."""
+    return propagate_all(
+        states=states,
+        commands=commands,
+        aircraft=aircraft.by_id,
+        delta_t=delta_t.seconds,
+    )
+
+
+def final_state(
+    states: AircraftStates,
+    trajectories: Trajectories,
+) -> NextAircraftStates:
+    """Materialize the next aircraft-state snapshot."""
+    return apply_trajectories_all(
+        states=states,
+        trajectories=trajectories,
+    )
+
+
+def event_detection(
+    trajectories: Trajectories,
+    delta_t: Annotated[DeltaT, Sampled],
+) -> Events:
+    """Detect flight events occurring during the simulation interval."""
+    return detect_events_from_trajectories(
+        trajectories=trajectories,
+        delta_t=delta_t.seconds,
+    )
+
+
+def build_flow() -> Flow:
+    """Build the Flight Dynamics artifact dependency graph."""
     flow = Flow()
-
-    def perception(states: AircraftStates) -> Observations:
-        return perceive_all(states, operating_conditions, radius)
-
-    def control(observations: Observations) -> ControlCommands:
-        return decide_all(observations, pilots, delta_t)
-
-    def kinematics(states: AircraftStates, commands: ControlCommands) -> Trajectories:
-        return propagate_all(states, commands, aircraft, delta_t)
-
-    def final_state(
-        states: AircraftStates, trajectories: Trajectories
-    ) -> NextAircraftStates:
-        return apply_trajectories_all(states, trajectories)
-
-    def event_detection(trajectories: Trajectories) -> Events:
-        return detect_events_from_trajectories(trajectories, delta_t)
 
     flow.add(perception)
     flow.add(control)
@@ -154,80 +185,49 @@ def flight_dynamics_step(
     operating_conditions: Mapping[AircraftId, OperatingConditions],
     radius: float,
     delta_t: float,
-    observability: str | PresentationPolicy | None = "silent",
 ) -> tuple[AircraftStates, Events]:
-    """Advance `states` by one `delta_t`, per this flow's own conceptual
-    transition (flight_dynamics_flow_architecture.md, "Purpose"):
+    """Advance one simulation step: (X_t) -> (X_{t+delta_t}, Events).
 
-        F_flight: (X_t, Pi, delta_t) -> (X_{t+delta_t}, E_[t, t+delta_t])
+    A single-step facade over `build_flow()` and a Reed `Session`
+    (Slice 10, restoring Slice 8/9's facade of the same name against the
+    `artifacts`/`stages`/`pilots` layout and the new `Session`/`Sampled`
+    API). Builds one fresh `Flow` and `Session` per call, feeds every
+    `Sampled` (run-scoped) input exactly once, then `session.invoke(states)`
+    to fire the cascade and read back the result.
 
-    Builds a fresh `Flow` (and therefore a fresh `Run`) for this one step:
-    `Flow`/`Run` construction is a plain, cheap composition object (no
-    I/O -- see `reed.Flow.__init__`/`reed.execution.run.Run.__init__`),
-    and a fresh `Run` per step keeps this call side-effect-free and
-    independent of any other step, matching invariant I7 (determinism)
-    and this flow's ownership boundary (it does not own simulation-clock
-    advancement across steps).
+    Ownership boundary (`flight_dynamics_flow_architecture.md`): this
+    function owns exactly one step. Multi-step orchestration -- looping
+    this call, feeding each step's returned `AircraftStates` back in as
+    the next call's `states` -- is the caller's responsibility, not
+    this flow's (see `examples/flight_dynamics_viewer`'s driver for such
+    a caller, built to reuse one `Flow`/`Session` across many steps
+    instead of rebuilding one per call, unlike this function).
 
-    `run.publish(states)` runs the whole cascade to quiescence in one
-    call; its own return value is only the *first* iteration's direct
-    result (`Observations`, from Perception -- see
-    `reed.execution.run.Run.publish`'s docstring), not the step's overall
-    result, so the actual outputs are read back from `run.repository`
-    once the cascade has finished.
-
-    `observability` defaults to Reed's own `"silent"` preset ("no
-    terminal output at all -- e.g. Reed embedded inside another
-    application", `reed.observability.presentation.PresentationPolicy.
-    silent`) rather than `Flow.run(...)`'s own default (the `"nodes"`
-    preset, which prints a line per node firing): this flow is exactly
-    the embedded-library case that preset describes, and a step function
-    called once per simulation tick should not print by default. Passed
-    through unchanged for a caller who wants Reed's own terminal output
-    (e.g. a demonstration script).
-
-    Returns a plain `AircraftStates`, not `NextAircraftStates`:
-    `NextAircraftStates` exists purely so Reed accepts Final State's
-    signature (see this module's docstring, point 1) and never needs to
-    leak past this function's boundary -- the architecture's own math
-    does not distinguish X_t and X_{t+delta_t} by type, only by moment in
-    time, and a caller chaining steps needs the result to be directly
-    re-publishable as the next step's `states` without knowing about this
-    flow's internal plumbing. `states` is normalized the same way on the
-    way in, for the same reason: Reed's `Run.publish(...)` dispatches by
-    the exact runtime `type(value)`, not by `isinstance`, so publishing a
-    `NextAircraftStates` value directly -- for example, one returned by a
-    naive earlier version of this function, or fed straight from another
-    step's raw output -- would silently find zero consumers (Perception
-    is registered against `AircraftStates`, not its subclass) and this
-    function would raise below with no committed artifacts at all. This
-    was caught by running an actual multi-step scenario during Slice 9,
-    not anticipated in the abstract.
+    Returns a plain `AircraftStates`, not the internal `NextAircraftStates`
+    the flow actually produces: Reed's `Session` dispatches a fed value by
+    its exact runtime type, so returning `NextAircraftStates` directly
+    would mean the *next* call's `states=` argument -- if a caller fed it
+    straight back in -- finds zero consumers (`Perception`/`Kinematics`
+    only consume `AircraftStates`) and silently produces nothing. This
+    rewrap is what makes `states = flight_dynamics_step(states, ...)[0]`,
+    called in a loop, safe.
     """
-    states = AircraftStates(states=tuple(states))
+    flow = build_flow()
+    session = flow.session()
 
-    flow = build_flow(
-        aircraft=aircraft,
-        pilots=pilots,
-        operating_conditions=operating_conditions,
-        radius=radius,
-        delta_t=delta_t,
-    )
-    run = flow.run(observability=observability)
-    run.publish(states)
-
-    next_states_record = run.repository.get_artifact_record(NextAircraftStates)
-    events_record = run.repository.get_artifact_record(Events)
-
-    if next_states_record is None or events_record is None:
-        raise RuntimeError(
-            "FlightDynamicsFlow did not complete a full step: "
-            f"next_states={'committed' if next_states_record else 'missing'}, "
-            f"events={'committed' if events_record else 'missing'}"
+    session.feed(AircraftFleet(by_id=MappingProxyType(dict(aircraft))))
+    session.feed(Pilots(by_aircraft=MappingProxyType(dict(pilots))))
+    session.feed(
+        OperatingConditionsSet(
+            by_aircraft=MappingProxyType(dict(operating_conditions))
         )
+    )
+    session.feed(PerceptionConfig(radius=radius))
+    session.feed(DeltaT(seconds=delta_t))
 
-    next_states = next_states_record.value
-    events = events_record.value
-    assert isinstance(next_states, NextAircraftStates)
-    assert isinstance(events, Events)
+    snapshot = session.invoke(states)
+
+    next_states = snapshot[NextAircraftStates]
+    events = snapshot[Events]
+
     return AircraftStates(states=next_states.states), events

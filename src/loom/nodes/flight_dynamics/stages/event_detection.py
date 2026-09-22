@@ -39,9 +39,11 @@ invented physical size.
 
 `Events` and `detect_events_from_trajectories` (Slice 8) are the
 Reed-flow-facing counterpart to `detect_events`, added for flow
-composition (`flow.py`). `detect_events` itself is unchanged: it keeps
-consuming a plain `tuple[Trajectory, ...]`, matching its existing Slice 7
-tests. `Events` exists because Reed
+composition (`flow.py`). `FlightEvent`, `CollisionEvent` and `Events` are
+defined once, in `artifacts/events.py`, alongside every other artifact
+type this flow exchanges -- this module only imports them. `detect_events`
+itself is unchanged: it keeps consuming a plain `tuple[Trajectory, ...]`,
+matching its existing Slice 7 tests. `Events` exists because Reed
 (`reed.composition.flow.artifact_dependency_graph.ArtifactDependencyGraph`)
 routes flow artifacts by `type(value)`, and a bare `tuple[FlightEvent,
 ...]` return value is, at runtime, plain `tuple` -- no different from any
@@ -54,25 +56,17 @@ a bare tuple today.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass
-from typing import Protocol
-
 import numpy as np
 
 from loom.models.aircraft import AircraftId
-from loom.nodes.flight_dynamics.trajectory import Trajectories, Trajectory
+from loom.nodes.flight_dynamics.artifacts.events import (
+    CollisionEvent,
+    Events,
+    FlightEvent,
+)
+from loom.nodes.flight_dynamics.artifacts.trajectory import Trajectories, Trajectory
 
 COLLISION_TOLERANCE = 1e-6
-
-
-class FlightEvent(Protocol): ...
-
-
-@dataclass(frozen=True)
-class CollisionEvent:
-    aircraft_ids: tuple[AircraftId, AircraftId]
-    time_offset: float
 
 
 def _closest_approach(
@@ -111,7 +105,7 @@ def detect_events(
     """
     events: list[FlightEvent] = []
     for i, a in enumerate(trajectories):
-        for b in trajectories[i + 1 :]:
+        for b in trajectories[i + 1:]:
             distance, time_offset = _closest_approach(a, b, delta_t)
             if distance <= COLLISION_TOLERANCE:
                 first, second = sorted((a.aircraft_id, b.aircraft_id))
@@ -120,24 +114,6 @@ def detect_events(
                     CollisionEvent(aircraft_ids=pair, time_offset=time_offset)
                 )
     return tuple(events)
-
-
-@dataclass(frozen=True)
-class Events:
-    """Fleet-wide `FlightEvent` collection produced by
-    `detect_events_from_trajectories` (Slice 8).
-
-    A distinct runtime type (not a bare `tuple`) -- see this module's
-    docstring.
-    """
-
-    events: tuple[FlightEvent, ...]
-
-    def __iter__(self) -> Iterator[FlightEvent]:
-        return iter(self.events)
-
-    def __len__(self) -> int:
-        return len(self.events)
 
 
 def detect_events_from_trajectories(
@@ -149,4 +125,4 @@ def detect_events_from_trajectories(
     expects, and wraps its result into `Events`. No detection logic
     lives here -- see `detect_events` for that.
     """
-    return Events(events=detect_events(tuple(trajectories), delta_t))
+    return Events(values=detect_events(tuple(trajectories), delta_t))

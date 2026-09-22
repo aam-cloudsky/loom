@@ -1,7 +1,7 @@
-"""Slice 9 -- end-to-end scenario with multiple aircraft, run over several
-simulation steps by chaining `flight_dynamics_step` calls (feeding each
-step's returned states directly into the next, per flow.py's own
-documented contract for that).
+"""Slice 9/10 -- end-to-end scenario with multiple aircraft, run over
+several simulation steps by chaining `flight_dynamics_step` calls
+(feeding each step's returned states directly into the next, per
+flow.py's own documented contract for that).
 
 This is the capstone the implementation plan's Slice 9 asks for: not a
 new equation or wiring behavior (Slices 3-8 already cover those in
@@ -20,15 +20,22 @@ from __future__ import annotations
 import numpy as np
 
 from loom.models.aircraft import Aircraft, AircraftState, AircraftStates
-from loom.nodes.flight_dynamics.control import CarFollowingPilot
+from loom.models.operating_conditions import OperatingConditions
 from loom.nodes.flight_dynamics.flow import flight_dynamics_step
-from loom.nodes.flight_dynamics.operating_conditions import OperatingConditions
+from loom.pilots.car_following import CarFollowingPilot
 
 
 def test_three_aircraft_convoy_stays_collision_free_over_multiple_steps() -> None:
     ids = ("a1", "a2", "a3")  # a1 leads, a2 middle, a3 follows
     aircraft = {aid: Aircraft(id=aid, v_max=20.0, a_max=2.0, b_max=3.0) for aid in ids}
-    pilots = {aid: CarFollowingPilot(aircraft=aircraft[aid]) for aid in ids}
+    pilots = {
+        aid: CarFollowingPilot(
+            max_acceleration=aircraft[aid].a_max,
+            max_deceleration=aircraft[aid].b_max,
+            max_velocity=aircraft[aid].v_max,
+        )
+        for aid in ids
+    }
     operating_conditions = {
         aid: OperatingConditions(
             aircraft_id=aid,

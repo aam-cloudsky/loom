@@ -1,8 +1,8 @@
 """Slice 3 — perception tests.
 
-Covers the boundary decisions fixed in perception.py's module docstring:
-common-snapshot derivation, self-exclusion by identity, inclusive radius
-boundary, and deterministic ordering.
+Covers the boundary decisions fixed in stages/perception.py's module
+docstring: common-snapshot derivation, self-exclusion by identity,
+inclusive radius boundary, and deterministic ordering.
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 
 from loom.models.aircraft import AircraftState, AircraftStates
-from loom.nodes.flight_dynamics.operating_conditions import OperatingConditions
-from loom.nodes.flight_dynamics.perception import perceive, perceive_all
+from loom.models.operating_conditions import OperatingConditions
+from loom.nodes.flight_dynamics.stages.perception import perceive, perceive_all
 
 
 def _state(aircraft_id: str, x: float) -> AircraftState:

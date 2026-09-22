@@ -1,4 +1,4 @@
-"""Slice 8 -- Reed flow composition tests for `flow.py`.
+"""Slice 8/10 — Reed flow composition tests for `flow.py`.
 
 These are integration tests for the *wiring*, not the physics (Slices
 3-7's own test suites already cover every equation and stage in
@@ -7,9 +7,17 @@ checked by cross-comparing `flight_dynamics_step`'s Reed-driven result
 against the same computation assembled by directly calling the
 already-tested pure stage functions in sequence, bypassing Reed
 entirely -- the standard way to validate a composition layer: if Reed's
-`Flow`/`Run`/`publish` cascade dispatched the wrong value to the wrong
+`Flow`/`Session`/`push` cascade dispatched the wrong value to the wrong
 node, or silently dropped/duplicated a firing, the two paths would
 disagree.
+
+Slice 10 note: `CarFollowingPilot` no longer takes a whole `Aircraft`
+(see its docstring in `pilots/car_following.py`); every scenario below
+passes `aircraft.a_max`/`.b_max`/`.v_max` through directly. `build_flow()`
+also no longer takes scenario arguments (it is now a pure,
+scenario-independent graph; the scenario is fed to a `Session` instead,
+by `flight_dynamics_step`) -- `test_flow_topology_matches_the_architecture
+_diagram` below reflects that.
 """
 
 from __future__ import annotations
@@ -17,19 +25,26 @@ from __future__ import annotations
 import numpy as np
 
 from loom.models.aircraft import Aircraft, AircraftState, AircraftStates
-from loom.nodes.flight_dynamics.control import CarFollowingPilot, decide_all
-from loom.nodes.flight_dynamics.event_detection import (
-    Events,
+from loom.models.operating_conditions import OperatingConditions
+from loom.nodes.flight_dynamics.artifacts.events import Events
+from loom.nodes.flight_dynamics.artifacts.state import NextAircraftStates
+from loom.nodes.flight_dynamics.flow import build_flow, flight_dynamics_step
+from loom.nodes.flight_dynamics.stages.control import decide_all
+from loom.nodes.flight_dynamics.stages.event_detection import (
     detect_events_from_trajectories,
 )
-from loom.nodes.flight_dynamics.final_state import (
-    NextAircraftStates,
-    apply_trajectories_all,
-)
-from loom.nodes.flight_dynamics.flow import build_flow, flight_dynamics_step
-from loom.nodes.flight_dynamics.kinematics import propagate_all
-from loom.nodes.flight_dynamics.operating_conditions import OperatingConditions
-from loom.nodes.flight_dynamics.perception import perceive_all
+from loom.nodes.flight_dynamics.stages.final_state import apply_trajectories_all
+from loom.nodes.flight_dynamics.stages.kinematics import propagate_all
+from loom.nodes.flight_dynamics.stages.perception import perceive_all
+from loom.pilots.car_following import CarFollowingPilot
+
+
+def _pilot(aircraft: Aircraft) -> CarFollowingPilot:
+    return CarFollowingPilot(
+        max_acceleration=aircraft.a_max,
+        max_deceleration=aircraft.b_max,
+        max_velocity=aircraft.v_max,
+    )
 
 
 def _conditions(
@@ -71,7 +86,7 @@ def test_single_aircraft_step_matches_direct_composition() -> None:
     )
     states = AircraftStates(states=(state,))
     operating_conditions = {"a1": _conditions("a1", 0.0, 1000.0)}
-    pilots = {"a1": CarFollowingPilot(aircraft=aircraft["a1"])}
+    pilots = {"a1": _pilot(aircraft["a1"])}
 
     next_states, events = flight_dynamics_step(
         states,
@@ -103,10 +118,9 @@ def test_two_aircraft_step_matches_direct_composition_and_shares_snapshot() -> N
     criteria: `_reference_step` derives `commands` for BOTH aircraft from
     one `observations` built from one `states`, exactly like the Reed
     cascade must (`AircraftStates` has no producer inside this Flow, so
-    Perception can only ever see the externally published X_t -- see
-    flow.py's module docstring). If Reed instead let the follower observe
-    a state some other node had already advanced, this equality would
-    fail.
+    Perception can only ever see the externally fed X_t -- see flow.py's
+    module docstring). If Reed instead let the follower observe a state
+    some other node had already advanced, this equality would fail.
     """
     aircraft = {
         "leader": Aircraft(id="leader", v_max=20.0, a_max=2.0, b_max=3.0),
@@ -128,8 +142,8 @@ def test_two_aircraft_step_matches_direct_composition_and_shares_snapshot() -> N
         "follower": _conditions("follower", 0.0, 1000.0),
     }
     pilots = {
-        "leader": CarFollowingPilot(aircraft=aircraft["leader"]),
-        "follower": CarFollowingPilot(aircraft=aircraft["follower"]),
+        "leader": _pilot(aircraft["leader"]),
+        "follower": _pilot(aircraft["follower"]),
     }
 
     next_states, events = flight_dynamics_step(
@@ -164,24 +178,28 @@ def test_flow_topology_matches_the_architecture_diagram() -> None:
     acceptance criterion): confirms the exact producer/consumer wiring
     flight_dynamics_flow_architecture.md's diagram calls for, and -- just
     as importantly -- that `NextAircraftStates`/`Events` have NO
-    consumers within this Flow, which is what keeps `Run.publish(...)`'s
+    consumers within this Flow, which is what keeps `Session.push()`'s
     automatic cascade from looping the simulation forward on its own
     (flow.py's module docstring, point 1).
+
+    Slice 10: `build_flow()` takes no arguments any more -- the graph's
+    topology never depended on scenario data (the old `aircraft={},
+    pilots={}, ...` placeholders below were always just empty stand-ins
+    for values this test never inspects), only on the node functions'
+    own type hints.
     """
     from loom.models.aircraft import AircraftStates
-    from loom.nodes.flight_dynamics.control import ControlCommands
-    from loom.nodes.flight_dynamics.observation import Observations
-    from loom.nodes.flight_dynamics.trajectory import Trajectories
+    from loom.nodes.flight_dynamics.artifacts.control import ControlCommands
+    from loom.nodes.flight_dynamics.artifacts.observation import Observations
+    from loom.nodes.flight_dynamics.artifacts.trajectory import Trajectories
 
-    flow = build_flow(
-        aircraft={}, pilots={}, operating_conditions={}, radius=1.0, delta_t=1.0
-    )
+    flow = build_flow()
     graph = flow.dependency_graph
 
     assert (
         len(graph.consumers_of(AircraftStates)) == 3
     )  # Perception, Kinematics, Final State
-    assert graph.producer_of(AircraftStates) is None  # externally published only
+    assert graph.producer_of(AircraftStates) is None  # externally fed only
 
     assert graph.producer_of(Observations) is not None
     assert len(graph.consumers_of(Observations)) == 1  # Control
@@ -202,11 +220,11 @@ def test_flow_topology_matches_the_architecture_diagram() -> None:
 def test_returned_states_can_be_fed_back_in_directly() -> None:
     """Regression test (found by running an actual multi-step scenario
     during Slice 9): `flight_dynamics_step`'s returned states must be
-    directly re-publishable as the next step's `states` argument.
+    directly re-feedable as the next step's `states` argument.
 
-    Reed's `Run.publish(...)` dispatches by the exact runtime
+    Reed's `Session.feed(...)` dispatches by the exact runtime
     `type(value)`, not `isinstance`. Returning the internal
-    `NextAircraftStates` directly would mean publishing it on the next
+    `NextAircraftStates` directly would mean feeding it on the next
     call finds zero consumers (Perception only consumes `AircraftStates`)
     and the step silently produces nothing -- see flow.py's module
     docstring and `flight_dynamics_step`'s own docstring for the full
@@ -220,7 +238,7 @@ def test_returned_states_can_be_fed_back_in_directly() -> None:
     )
     states = AircraftStates(states=(state,))
     operating_conditions = {"a1": _conditions("a1", 0.0, 1000.0)}
-    pilots = {"a1": CarFollowingPilot(aircraft=aircraft["a1"])}
+    pilots = {"a1": _pilot(aircraft["a1"])}
 
     for _ in range(3):
         states, _events = flight_dynamics_step(
@@ -250,7 +268,7 @@ def test_flow_detects_a_genuine_collision_end_to_end() -> None:
         "x": Aircraft(id="x", v_max=10.0, a_max=2.0, b_max=3.0),
         "y": Aircraft(id="y", v_max=10.0, a_max=2.0, b_max=3.0),
     }
-    pilots = {aid: CarFollowingPilot(aircraft=aircraft[aid]) for aid in aircraft}
+    pilots = {aid: _pilot(aircraft[aid]) for aid in aircraft}
     state_x = AircraftState(
         aircraft_id="x",
         position=np.array([-10.0, 0.0, 0.0]),
@@ -289,7 +307,7 @@ def test_flow_detects_a_genuine_collision_end_to_end() -> None:
     assert np.allclose(next_states.by_id["x"].position, [0.0, 0.0, 0.0])
     assert np.allclose(next_states.by_id["y"].position, [0.0, 0.0, 0.0])
     assert len(events) == 1
-    from loom.nodes.flight_dynamics.event_detection import CollisionEvent
+    from loom.nodes.flight_dynamics.artifacts.events import CollisionEvent
 
     event = next(iter(events))
     assert isinstance(event, CollisionEvent)

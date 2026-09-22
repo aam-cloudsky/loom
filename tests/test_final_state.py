@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from loom.models.aircraft import AircraftState
-from loom.nodes.flight_dynamics.final_state import apply_trajectory
-from loom.nodes.flight_dynamics.trajectory import Trajectory
+from loom.nodes.flight_dynamics.artifacts.trajectory import Trajectory
+from loom.nodes.flight_dynamics.stages.final_state import apply_trajectory
 
 
 def test_apply_trajectory_materializes_next_state() -> None:
@@ -67,11 +67,9 @@ def test_apply_trajectories_all_preserves_snapshot_order() -> None:
     fixed once per step -- not `trajectories`' internal mapping order.
     """
     from loom.models.aircraft import AircraftStates
-    from loom.nodes.flight_dynamics.final_state import (
-        NextAircraftStates,
-        apply_trajectories_all,
-    )
-    from loom.nodes.flight_dynamics.trajectory import Trajectories
+    from loom.nodes.flight_dynamics.artifacts.state import NextAircraftStates
+    from loom.nodes.flight_dynamics.artifacts.trajectory import Trajectories
+    from loom.nodes.flight_dynamics.stages.final_state import apply_trajectories_all
 
     state_a = AircraftState(
         aircraft_id="a1", position=np.zeros(3), velocity=np.array([1.0, 0.0, 0.0])
@@ -107,10 +105,10 @@ def test_apply_trajectories_all_preserves_snapshot_order() -> None:
 
 def test_next_aircraft_states_is_a_distinct_type_from_aircraft_states() -> None:
     """Required by Reed's self-flow rule, not a stylistic choice -- see
-    final_state.py's module docstring.
+    stages/final_state.py's module docstring.
     """
     from loom.models.aircraft import AircraftStates
-    from loom.nodes.flight_dynamics.final_state import NextAircraftStates
+    from loom.nodes.flight_dynamics.artifacts.state import NextAircraftStates
 
     next_states = NextAircraftStates(states=())
     assert isinstance(next_states, AircraftStates)

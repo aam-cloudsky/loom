@@ -1,58 +1,31 @@
-"""`Pilot` and `ControlCommand`: the control stage.
+"""Car-following pilot implementation.
 
-Taxonomy: "`Pilot`: control policy that maps an observation to an
-action/control command. It does not propagate physics. It is not owned by
-`Aircraft`." `CarFollowingPilot` implements the research proposal's car-
-following model (Eq. 3-13); see docs/flight_dynamics_docs/equations.md for
-every equation, its source, and how each conflict between the proposal and
-the pre-decomposition implementation was resolved -- this module implements
-that resolution, not a fresh derivation.
+Implements the research proposal's car-following model (Eq. 3-13); see
+`docs/flight_dynamics_docs/equations.md` for every equation, its source,
+and how each conflict between the proposal and the pre-decomposition
+implementation was resolved -- this module implements that resolution,
+not a fresh derivation. The math below is unchanged from the
+pre-refactor `nodes/flight_dynamics/control.py` (recoverable at
+``git show 2ee5eb7:src/loom/nodes/flight_dynamics/control.py``); only its
+home moved, from a flow-stage module to this policy's own module, and
+its constructor shape changed (see `CarFollowingPilot`'s docstring).
 
-Every function below is pure and stateless: no aircraft mutation, no shared
-state (invariant I3: pilot decides, it does not propagate physics; I4:
-pilots consume `Observation`, not Loom's internal representation).
-
-`ControlCommands` and `decide_all` (Slice 8) are the fleet-wide counterpart
-to `CarFollowingPilot.act`, added for Reed flow composition
-(`flow.py`). `ControlCommands` is its own frozen dataclass, not a bare
-`Mapping[AircraftId, ControlCommand]`, for the same reason `Observations`
-and `Trajectories` are (see `observation.py`'s module docstring): Reed
-routes flow artifacts by `type(value)`, so every fleet-wide collection
-needs a distinct runtime type. `Pilot` selection (which `Pilot` decides for
-which aircraft) is closed-over configuration supplied to `decide_all`, not
-a Reed-typed artifact -- V1 does not change which policy governs an
-aircraft mid-flow, so there is no time-varying "pilot assignment" artifact
-for Reed to route.
+Every function below is pure and stateless: no aircraft mutation, no
+shared state (invariant I3: pilot decides, it does not propagate
+physics; I4: pilots consume `Observation`, not Loom's internal
+representation).
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import Protocol
 
 import numpy as np
 
-from loom.models.aircraft import Aircraft, AircraftId, AircraftState
-from loom.models.geometry import require_planar
-from loom.nodes.flight_dynamics.observation import Observation, Observations
-
-
-@dataclass(frozen=True)
-class ControlCommand:
-    """The action requested by a pilot: a commanded acceleration (V1)."""
-
-    acceleration: np.ndarray
-
-    def __post_init__(self) -> None:
-        require_planar("acceleration", self.acceleration)
-
-
-class Pilot(Protocol):
-    def act(self, observation: Observation, delta_t: float) -> ControlCommand: ...
-
+from loom.models.aircraft import AircraftState
+from loom.nodes.flight_dynamics.artifacts.control import ControlCommand
+from loom.nodes.flight_dynamics.artifacts.observation import Observation
 
 # --------------------------------------------------------------------------
 # Longitudinal projection helpers (equations.md, geometry preliminaries).
@@ -259,17 +232,78 @@ def select_leader(
 
 @dataclass(frozen=True)
 class CarFollowingPilot:
-    """The car-following policy, bound to one aircraft's physical limits.
+    """Pilot based on a longitudinal car-following policy.
 
-    Constructed once per aircraft (`flow.py`'s `pilots: Mapping[str, Pilot]`
-    already implies one `Pilot` instance per aircraft), so `act` needs only
-    the `Observation` and `delta_t`, matching the `Pilot` protocol.
+    The pilot selects the relevant leader from the perceived neighboring
+    aircraft and computes the acceleration command required by the
+    adopted car-following model.
+
+    The pilot decides what the aircraft should do; physical state
+    propagation remains the responsibility of Flight Dynamics.
+
+    Constructed once per aircraft (`Pilots.by_aircraft` already implies
+    one `Pilot` instance per aircraft), so `act` needs only the
+    `Observation` and `delta_t`, matching the `Pilot` protocol.
+
+    `max_acceleration`/`max_deceleration`/`max_velocity` are this
+    aircraft's own `a_max`/`b_max`/`v_max` (equations.md), passed in
+    directly rather than a whole `Aircraft` reference -- unlike the
+    pre-refactor `control.py`'s `CarFollowingPilot(aircraft=...)`, this
+    policy owns only the three numeric limits Eq. 3-13 actually use, not
+    `Aircraft`'s full identity. Whoever assigns pilots to aircraft
+    (`scenario.py`, a test, or any future caller) is expected to pass
+    `aircraft.a_max`/`aircraft.b_max`/`aircraft.v_max` through at
+    construction time.
     """
 
-    aircraft: Aircraft
+    max_acceleration: float
+    max_deceleration: float
+    max_velocity: float
     reaction_time: float = 1.0
 
-    def act(self, observation: Observation, delta_t: float) -> ControlCommand:
+    def __post_init__(self) -> None:
+        if self.max_acceleration <= 0:
+            raise ValueError("max_acceleration must be positive")
+
+        if self.max_deceleration <= 0:
+            raise ValueError("max_deceleration must be positive")
+
+        if self.max_velocity <= 0:
+            raise ValueError("max_velocity must be positive")
+
+    def act(
+        self,
+        observation: Observation,
+        delta_t: float,
+    ) -> ControlCommand:
+        """Compute the control command for the observed aircraft."""
+        if delta_t <= 0:
+            raise ValueError("delta_t must be positive")
+
+        acceleration = self._compute_acceleration(
+            observation,
+            delta_t,
+        )
+
+        return ControlCommand(
+            aircraft_id=observation.own_state.aircraft_id,
+            acceleration=acceleration,
+        )
+
+    def _compute_acceleration(
+        self,
+        observation: Observation,
+        delta_t: float,
+    ) -> np.ndarray:
+        """Evaluate the car-following policy (Eq. 3-13).
+
+        `delta_t` is accepted, matching the `Pilot` protocol, but not
+        used: the car-following law is instantaneous (a function of the
+        current `Observation` alone), unlike kinematics' own use of
+        `delta_t` to integrate position/velocity over the interval.
+        """
+        del delta_t
+
         conditions = observation.operating_conditions
         direction = longitudinal_direction(conditions.origin, conditions.destination)
         length = float(np.linalg.norm(conditions.destination - conditions.origin))
@@ -284,18 +318,18 @@ class CarFollowingPilot:
             distance_traveled,
             distance_remaining,
             conditions.v_min,
-            self.aircraft.v_max,
-            self.aircraft.a_max,
-            self.aircraft.b_max,
+            self.max_velocity,
+            self.max_acceleration,
+            self.max_deceleration,
         )
 
         leader = select_leader(observation.own_state, observation.neighbors, direction)
 
         if leader is None:
             longitudinal_acceleration = _clamp_acceleration(
-                free_flow_acceleration(v_follower, v_reference, self.aircraft.a_max),
-                self.aircraft.a_max,
-                self.aircraft.b_max,
+                free_flow_acceleration(v_follower, v_reference, self.max_acceleration),
+                self.max_acceleration,
+                self.max_deceleration,
             )
         else:
             v_leader = longitudinal_velocity(leader.velocity, direction)
@@ -307,59 +341,10 @@ class CarFollowingPilot:
                 v_leader,
                 v_reference,
                 gap,
-                self.aircraft.a_max,
-                self.aircraft.b_max,
+                self.max_acceleration,
+                self.max_deceleration,
                 self.reaction_time,
                 conditions.separation_gain,
             )
 
-        return ControlCommand(acceleration=longitudinal_acceleration * direction)
-
-
-# --------------------------------------------------------------------------
-# Fleet-wide control (Slice 8: Reed flow composition, `flow.py`).
-# --------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class ControlCommands:
-    """Fleet-wide `ControlCommand` collection produced by `decide_all`.
-
-    A distinct runtime type (not a bare `Mapping`) so Reed's
-    `ArtifactDependencyGraph` can route it independently of every other
-    fleet-wide collection artifact -- see this module's docstring.
-    """
-
-    by_aircraft: Mapping[AircraftId, ControlCommand]
-
-    def __getitem__(self, aircraft_id: AircraftId) -> ControlCommand:
-        return self.by_aircraft[aircraft_id]
-
-    def __iter__(self) -> Iterator[ControlCommand]:
-        return iter(self.by_aircraft.values())
-
-    def __len__(self) -> int:
-        return len(self.by_aircraft)
-
-
-def decide_all(
-    observations: Observations,
-    pilots: Mapping[AircraftId, Pilot],
-    delta_t: float,
-) -> ControlCommands:
-    """Ask every aircraft's `Pilot` to decide from its own `Observation`.
-
-    `pilots` is closed-over configuration (which policy governs which
-    aircraft), not a Reed-typed artifact -- see this module's docstring.
-    Each pilot decides independently from `observations`, which was built
-    from one common `AircraftStates` snapshot (invariant I1); this
-    function introduces no additional coupling between pilots.
-    """
-    return ControlCommands(
-        by_aircraft=MappingProxyType(
-            {
-                aircraft_id: pilots[aircraft_id].act(observation, delta_t)
-                for aircraft_id, observation in observations.by_aircraft.items()
-            }
-        )
-    )
+        return longitudinal_acceleration * direction

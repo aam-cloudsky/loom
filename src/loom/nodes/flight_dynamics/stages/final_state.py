@@ -17,8 +17,9 @@ imported neither `AircraftState` nor `replace`.
 
 `NextAircraftStates` and `apply_trajectories_all` (Slice 8) are the
 fleet-wide counterpart, added for Reed flow composition (`flow.py`).
-`NextAircraftStates` is a **required** distinct subtype of `AircraftStates`,
-not a stylistic choice: Reed's own signature parser
+`NextAircraftStates` (defined in `artifacts/state.py`, alongside every other
+artifact type this flow exchanges) is a **required** distinct subtype of
+`AircraftStates`, not a stylistic choice: Reed's own signature parser
 (`reed.composition.node.domain_signature.DomainNodeSignatureParser.
 _validate_self_flow`) rejects, at `Flow.add(...)` time, any node whose
 produced type is also one of its own consumed types ("self-flow",
@@ -41,10 +42,11 @@ flight_dynamics_flow_architecture.md, "Ownership boundary").
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 from loom.models.aircraft import AircraftState, AircraftStates
-from loom.nodes.flight_dynamics.trajectory import Trajectories, Trajectory
+from loom.nodes.flight_dynamics.artifacts.state import NextAircraftStates
+from loom.nodes.flight_dynamics.artifacts.trajectory import Trajectories, Trajectory
 
 
 def apply_trajectory(state: AircraftState, trajectory: Trajectory) -> AircraftState:
@@ -63,16 +65,6 @@ def apply_trajectory(state: AircraftState, trajectory: Trajectory) -> AircraftSt
         position=trajectory.final_position,
         velocity=trajectory.final_velocity,
     )
-
-
-@dataclass(frozen=True)
-class NextAircraftStates(AircraftStates):
-    """`AircraftStates(t + delta_t)`: a distinct type from `AircraftStates`.
-
-    See this module's docstring for why this subtype is required, not
-    optional. Adds no fields; inherits `AircraftStates.by_id`/`__iter__`/
-    `__len__` unchanged.
-    """
 
 
 def apply_trajectories_all(

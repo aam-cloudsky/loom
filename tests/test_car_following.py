@@ -1,10 +1,13 @@
-"""Slice 4 — equation-level tests for control.py.
+"""Slice 4/10 -- equation-level tests for pilots/car_following.py.
 
 Every expected value below was hand-computed independently (see the
-commit message / docs/implementation/slice-04-*.md for the derivation),
-never by calling the function under test with different inputs, per
-not_to_do.md: "tests that merely reproduce implementation logic" must be
-avoided.
+Slice 4 commit message / docs/implementation/slice-04-*.md for the
+derivation), never by calling the function under test with different
+inputs, per not_to_do.md: "tests that merely reproduce implementation
+logic" must be avoided. Renamed from test_control.py (Slice 10): the
+equations moved from the deleted flat control.py into
+loom.pilots.car_following, following the artifacts/stages/pilots
+layout -- the math is unchanged.
 """
 
 from __future__ import annotations
@@ -13,7 +16,9 @@ import numpy as np
 import pytest
 
 from loom.models.aircraft import Aircraft, AircraftState
-from loom.nodes.flight_dynamics.control import (
+from loom.models.operating_conditions import OperatingConditions
+from loom.nodes.flight_dynamics.artifacts.observation import Observation
+from loom.pilots.car_following import (
     CarFollowingPilot,
     dynamic_interaction_separation,
     follower_acceleration,
@@ -26,10 +31,21 @@ from loom.nodes.flight_dynamics.control import (
     velocity_in_braking,
     velocity_reference,
 )
-from loom.nodes.flight_dynamics.observation import Observation
-from loom.nodes.flight_dynamics.operating_conditions import OperatingConditions
 
-TOLERANCE = 1e-9
+
+def _pilot(aircraft: Aircraft, reaction_time: float = 1.0) -> CarFollowingPilot:
+    """Build a `CarFollowingPilot` from an `Aircraft`'s own limits.
+
+    `CarFollowingPilot` no longer owns a whole `Aircraft` (Slice 10) --
+    see its docstring -- so tests that used to write
+    `CarFollowingPilot(aircraft=aircraft)` now go through this helper.
+    """
+    return CarFollowingPilot(
+        max_acceleration=aircraft.a_max,
+        max_deceleration=aircraft.b_max,
+        max_velocity=aircraft.v_max,
+        reaction_time=reaction_time,
+    )
 
 
 def test_minimum_longitudinal_separation_hand_computed() -> None:
@@ -220,10 +236,11 @@ def test_car_following_pilot_free_flow_end_to_end() -> None:
         own_state=own_state, neighbors=(), operating_conditions=conditions
     )
 
-    command = CarFollowingPilot(aircraft=aircraft).act(observation, delta_t=1.0)
+    command = _pilot(aircraft).act(observation, delta_t=1.0)
 
     v_reference = velocity_reference(0.0, 100.0, 2.0, 20.0, 4.0, 5.0)
     expected = free_flow_acceleration(2.0, v_reference, 4.0)
+    assert command.aircraft_id == "a1"
     assert command.acceleration[0] == pytest.approx(expected)
     assert command.acceleration[1] == pytest.approx(0.0)
     assert command.acceleration[2] == pytest.approx(0.0)
@@ -245,7 +262,7 @@ def test_car_following_pilot_acceleration_is_planar() -> None:
     observation = Observation(
         own_state=own_state, neighbors=(), operating_conditions=conditions
     )
-    command = CarFollowingPilot(aircraft=aircraft).act(observation, delta_t=1.0)
+    command = _pilot(aircraft).act(observation, delta_t=1.0)
     assert command.acceleration[2] == pytest.approx(0.0)
 
 
@@ -254,15 +271,27 @@ def test_longitudinal_direction_rejects_coincident_endpoints() -> None:
         longitudinal_direction(np.zeros(3), np.zeros(3))
 
 
+def test_pilot_rejects_nonpositive_limits() -> None:
+    """Slice 10: `CarFollowingPilot`'s own `__post_init__` guards, mirroring
+    the pre-refactor `Aircraft`-based constructor's implicit guarantee that
+    `a_max`/`b_max`/`v_max` are positive.
+    """
+    with pytest.raises(ValueError, match="max_acceleration"):
+        CarFollowingPilot(max_acceleration=0.0, max_deceleration=5.0, max_velocity=20.0)
+    with pytest.raises(ValueError, match="max_deceleration"):
+        CarFollowingPilot(max_acceleration=4.0, max_deceleration=0.0, max_velocity=20.0)
+    with pytest.raises(ValueError, match="max_velocity"):
+        CarFollowingPilot(max_acceleration=4.0, max_deceleration=5.0, max_velocity=0.0)
+
+
 def test_decide_all_dispatches_each_aircraft_to_its_own_pilot() -> None:
     """`decide_all` (Slice 8) is a thin fleet-wide wrapper: it must route
     each aircraft's `Observation` to the `Pilot` assigned to that same
     aircraft_id, closing over `pilots` rather than exposing it as a Reed
-    artifact -- see control.py's module docstring.
+    artifact -- see stages/control.py's module docstring.
     """
-    from loom.nodes.flight_dynamics.control import ControlCommands, decide_all
-    from loom.nodes.flight_dynamics.observation import Observations
-    from loom.nodes.flight_dynamics.operating_conditions import OperatingConditions
+    from loom.nodes.flight_dynamics.artifacts.observation import Observations
+    from loom.nodes.flight_dynamics.stages.control import decide_all
 
     aircraft = Aircraft(id="a1", v_max=30.0, a_max=2.0, b_max=3.0)
     conditions = OperatingConditions(
@@ -281,11 +310,10 @@ def test_decide_all_dispatches_each_aircraft_to_its_own_pilot() -> None:
         operating_conditions=conditions,
     )
     observations = Observations(by_aircraft={"a1": observation})
-    pilot = CarFollowingPilot(aircraft=aircraft)
+    pilot = _pilot(aircraft)
 
     commands = decide_all(observations, pilots={"a1": pilot}, delta_t=1.0)
 
-    assert isinstance(commands, ControlCommands)
     assert len(commands) == 1
     assert np.allclose(
         commands["a1"].acceleration,

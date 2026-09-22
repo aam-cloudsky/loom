@@ -1,4 +1,5 @@
-"""Slice 5 — equation-level tests for kinematics.py (Eq. 1-2, physics only).
+"""Slice 5 — equation-level tests for stages/kinematics.py (Eq. 1-2, physics
+only).
 
 Expected values hand-computed independently (see the derivation in the
 Slice 5 commit message), never by calling the function under test with
@@ -11,8 +12,12 @@ import numpy as np
 import pytest
 
 from loom.models.aircraft import Aircraft, AircraftState
-from loom.nodes.flight_dynamics.control import ControlCommand
-from loom.nodes.flight_dynamics.kinematics import new_position, new_velocity, propagate
+from loom.nodes.flight_dynamics.artifacts.control import ControlCommand
+from loom.nodes.flight_dynamics.stages.kinematics import (
+    new_position,
+    new_velocity,
+    propagate,
+)
 
 
 def test_new_position_hand_computed() -> None:
@@ -43,7 +48,7 @@ def test_propagate_matches_eq1_when_within_v_max() -> None:
         position=np.array([0.0, 0.0, 0.0]),
         velocity=np.array([5.0, 0.0, 0.0]),
     )
-    command = ControlCommand(acceleration=np.array([2.0, 0.0, 0.0]))
+    command = ControlCommand(aircraft_id="a1", acceleration=np.array([2.0, 0.0, 0.0]))
 
     trajectory = propagate(state, aircraft, command, delta_t=3.0)
 
@@ -62,7 +67,7 @@ def test_propagate_clamps_to_v_max_preserving_direction() -> None:
         position=np.array([0.0, 0.0, 0.0]),
         velocity=np.array([5.0, 0.0, 0.0]),
     )
-    command = ControlCommand(acceleration=np.array([2.0, 0.0, 0.0]))
+    command = ControlCommand(aircraft_id="a1", acceleration=np.array([2.0, 0.0, 0.0]))
 
     trajectory = propagate(state, aircraft, command, delta_t=3.0)
 
@@ -77,7 +82,7 @@ def test_propagate_below_v_max_is_unchanged() -> None:
     state = AircraftState(
         aircraft_id="a1", position=np.zeros(3), velocity=np.array([1.0, 0.0, 0.0])
     )
-    command = ControlCommand(acceleration=np.array([0.5, 0.0, 0.0]))
+    command = ControlCommand(aircraft_id="a1", acceleration=np.array([0.5, 0.0, 0.0]))
     trajectory = propagate(state, aircraft, command, delta_t=1.0)
     assert np.allclose(trajectory.final_velocity, [1.5, 0.0, 0.0])
 
@@ -88,7 +93,7 @@ def test_propagate_does_not_mutate_inputs() -> None:
     position = np.array([0.0, 0.0, 0.0])
     velocity = np.array([5.0, 0.0, 0.0])
     state = AircraftState(aircraft_id="a1", position=position, velocity=velocity)
-    command = ControlCommand(acceleration=np.array([2.0, 0.0, 0.0]))
+    command = ControlCommand(aircraft_id="a1", acceleration=np.array([2.0, 0.0, 0.0]))
 
     propagate(state, aircraft, command, delta_t=3.0)
 
@@ -101,7 +106,7 @@ def test_trajectory_rejects_nonplanar_vectors() -> None:
     state = AircraftState(
         aircraft_id="a1", position=np.zeros(3), velocity=np.array([1.0, 0.0, 0.0])
     )
-    command = ControlCommand(acceleration=np.array([0.0, 0.0, 0.0]))
+    command = ControlCommand(aircraft_id="a1", acceleration=np.array([0.0, 0.0, 0.0]))
     trajectory = propagate(state, aircraft, command, delta_t=1.0)
     # Sanity: the Trajectory produced by propagate is itself planar-valid.
     assert trajectory.final_position[2] == pytest.approx(0.0)
@@ -111,12 +116,13 @@ def test_propagate_all_matches_propagate_per_aircraft() -> None:
     """`propagate_all` (Slice 8) is a thin fleet-wide wrapper: it must
     dispatch each aircraft to `propagate` with that aircraft's own
     `Aircraft`/`ControlCommand`, closing over `aircraft` rather than
-    exposing it as a Reed artifact -- see kinematics.py's module docstring.
+    exposing it as a Reed artifact -- see stages/kinematics.py's module
+    docstring.
     """
     from loom.models.aircraft import AircraftStates
-    from loom.nodes.flight_dynamics.control import ControlCommands
-    from loom.nodes.flight_dynamics.kinematics import propagate_all
-    from loom.nodes.flight_dynamics.trajectory import Trajectories
+    from loom.nodes.flight_dynamics.artifacts.control import ControlCommands
+    from loom.nodes.flight_dynamics.artifacts.trajectory import Trajectories
+    from loom.nodes.flight_dynamics.stages.kinematics import propagate_all
 
     aircraft_a = Aircraft(id="a1", v_max=20.0, a_max=4.0, b_max=5.0)
     aircraft_b = Aircraft(id="a2", v_max=10.0, a_max=1.0, b_max=1.0)
@@ -127,8 +133,8 @@ def test_propagate_all_matches_propagate_per_aircraft() -> None:
         aircraft_id="a2", position=np.array([50.0, 0.0, 0.0]), velocity=np.zeros(3)
     )
     states = AircraftStates(states=(state_a, state_b))
-    command_a = ControlCommand(acceleration=np.array([2.0, 0.0, 0.0]))
-    command_b = ControlCommand(acceleration=np.array([0.5, 0.0, 0.0]))
+    command_a = ControlCommand(aircraft_id="a1", acceleration=np.array([2.0, 0.0, 0.0]))
+    command_b = ControlCommand(aircraft_id="a2", acceleration=np.array([0.5, 0.0, 0.0]))
     commands = ControlCommands(by_aircraft={"a1": command_a, "a2": command_b})
     aircraft_by_id = {"a1": aircraft_a, "a2": aircraft_b}
 

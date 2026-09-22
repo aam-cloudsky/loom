@@ -1,13 +1,24 @@
 """Contract tests for the Slice 2 domain artifacts.
 
 Covers: the planarity invariant (Z locked at 0 for V1, project owner's
-decision), `AircraftStates` snapshot lookup, and `Observation.lane_direction`
-as a derived value.
+decision) and `AircraftStates` snapshot lookup.
 
 `CarFollowingPilot.act` and `detect_events` were originally self-expiring
 stubs here (raising `NotImplementedError`); both are now fully implemented
-and tested in tests/test_control.py and tests/test_event_detection.py
+and tested in tests/test_car_following.py and tests/test_event_detection.py
 respectively.
+
+Slice 10 note: the pre-refactor `Observation` had a derived
+`lane_direction` property (computed from `operating_conditions.origin`/
+`.destination`); the current `Observation`
+(`nodes/flight_dynamics/artifacts/observation.py`) does not carry it --
+that computation now lives as `longitudinal_direction` in
+`pilots/car_following.py`, the one place that actually needs it, rather
+than as a convenience on every `Observation`. This test file no longer
+asserts a `lane_direction` property for that reason (not an oversight);
+`longitudinal_direction` itself is covered by
+`test_longitudinal_direction_rejects_coincident_endpoints` in
+test_car_following.py.
 """
 
 from __future__ import annotations
@@ -17,12 +28,9 @@ import pytest
 
 from loom.models.aircraft import Aircraft, AircraftState, AircraftStates
 from loom.models.geometry import require_planar
-from loom.nodes.flight_dynamics.control import ControlCommand
-from loom.nodes.flight_dynamics.observation import Observation
-from loom.nodes.flight_dynamics.operating_conditions import (
-    OperatingConditions,
-    PackagePriority,
-)
+from loom.models.operating_conditions import OperatingConditions, PackagePriority
+from loom.nodes.flight_dynamics.artifacts.control import ControlCommand
+from loom.nodes.flight_dynamics.artifacts.observation import Observation
 
 
 def test_require_planar_accepts_zero_z() -> None:
@@ -50,7 +58,7 @@ def test_aircraft_state_enforces_planarity() -> None:
 
 def test_control_command_enforces_planarity() -> None:
     with pytest.raises(ValueError):
-        ControlCommand(acceleration=np.array([0.0, 0.0, 1.0]))
+        ControlCommand(aircraft_id="a1", acceleration=np.array([0.0, 0.0, 1.0]))
 
 
 def _state(aircraft_id: str, x: float) -> AircraftState:
@@ -68,7 +76,7 @@ def test_aircraft_states_by_id_lookup() -> None:
     assert [s.aircraft_id for s in states] == ["a1", "a2"]
 
 
-def test_observation_lane_direction_is_derived() -> None:
+def test_operating_conditions_priority_defaults_to_normal() -> None:
     conditions = OperatingConditions(
         aircraft_id="a1",
         origin=np.array([0.0, 0.0, 0.0]),
@@ -81,7 +89,6 @@ def test_observation_lane_direction_is_derived() -> None:
         neighbors=(),
         operating_conditions=conditions,
     )
-    assert np.allclose(observation.lane_direction, [1.0, 0.0, 0.0])
     assert observation.operating_conditions.priority == PackagePriority.NORMAL
 
 

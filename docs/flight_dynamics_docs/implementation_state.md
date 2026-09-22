@@ -2,15 +2,94 @@
 
 ## Status
 
-**Phase:** V1 COMPLETE. All 10 slices (0-9) delivered, tested, and
-self-validated; see "Definition of V1 complete" at the end of this file
-for the checked-off criteria and the per-slice files in
-`docs/implementation/` for full detail on each decision.
+**Phase:** Slice 10 COMPLETE (Validator verdict `PASS`, with one
+non-blocking follow-up -- see below). V1 shipped complete as of Slice 9
+(2026-09-19); the owner's own subsequent manual refactor of
+`src/loom/nodes/flight_dynamics` and `src/loom/pilots` (separating
+`artifacts/`/`stages/`, introducing the `pilots/` package) briefly left
+the flow unable to run end to end -- see "Regression found after V1,
+resolved in Slice 10" immediately below for the full writeup and its
+resolution.
 
-**Current objective:** none remaining for V1. Any further work
-(multi-step orchestration by an external caller, the deferred PID/plant
-question, additional event kinds) is future work outside this flow's
-ownership boundary -- see equations.md and the Slice 8/9 docs.
+**Current objective:** none in this track. The next work is
+`examples/flight_dynamics_viewer` (Track B, its own `AGENTS.md` and
+`IMPLEMENTATION_STATE.md` in that directory) -- Slice 10 closing is
+exactly the prerequisite that track was waiting on.
+
+**One follow-up outside this sandbox's reach:** `pytest -v`,
+`ruff check src/ tests/`, `ruff format --check src/ tests/`, and
+`mypy src/` have not been dynamically run against Slice 10's changes by
+anyone -- this repository's `.venv` contains native macOS binaries that
+cannot execute inside the Linux `device_bash` sandbox these changes were
+made from. See `docs/implementation/slice-10-validator-results.md`,
+"Tooling/package validation", for the full explanation and the exact
+four commands to run in a real Terminal to close this out. Nothing about
+Track B is blocked on this -- Track B has the same sandbox constraint
+and documents it the same way.
+
+## Regression found after V1, resolved in Slice 10
+
+Found while preparing an `examples/` viewer that exercises the flow
+end to end (see `examples/flight_dynamics_viewer/PLAN.md` and
+`examples/flight_dynamics_viewer/AGENTS.md`). **Resolved as of Slice
+10** -- see `docs/implementation/slice-10-architect-results.md`,
+`slice-10-implementer-results.md`, and `slice-10-validator-results.md`
+(verdict `PASS`) for the full record. The bullets below are kept as the
+historical description of the regression as found; each is annotated
+with its resolution.
+
+-   `pilots/car_following.py`'s `CarFollowingPilot._compute_acceleration`
+    is `raise NotImplementedError("Move the existing car-following
+    policy from control.py here.")` -- the pre-refactor
+    `control.py`'s car-following law (equations.md, Eq. 3-13) was never
+    ported into the new `pilots/` package. No step can run to
+    completion until this exists.
+    **Resolved:** the full law (all 15 functions, Eq. 3-13) is ported
+    verbatim from `git show 2ee5eb7:...control.py` into
+    `pilots/car_following.py`; see Slice 10 implementer/validator docs.
+-   The `flight_dynamics_step` facade function Slice 8/9 built no
+    longer exists; `flow.py` now only exposes `build_flow()`. There is
+    currently no driver that runs the flow across multiple steps.
+    **Resolved:** `flight_dynamics_step` is restored in `flow.py` with
+    its original public signature, now implemented over Reed's
+    `Session`/`Sampled` API instead of the retired `Run` API. It still
+    runs exactly one step per call, by design (invariant #8) -- a
+    multi-step driver is `examples/flight_dynamics_viewer`'s job, not
+    this facade's.
+-   8 of the 9 files under `tests/` (`test_control.py`,
+    `test_domain_artifacts.py`, `test_end_to_end.py`,
+    `test_event_detection.py`, `test_final_state.py`, `test_flow.py`,
+    `test_kinematics.py`, `test_perception.py`) import the pre-refactor
+    flat module layout (`loom.nodes.flight_dynamics.control`, etc.),
+    the deleted `flight_dynamics_step`, and the old
+    `CarFollowingPilot(aircraft=...)` constructor -- confirmed via
+    `grep`, not by running `pytest` (this repo's `.venv` is native
+    macOS and cannot execute from the Linux sandbox this note was
+    written from). These will not collect against the current layout.
+    **Resolved:** all 9 files (the 8 listed plus `test_package_import.py`,
+    found to have the same issue during Slice 10) are updated --
+    `test_control.py` deleted and replaced by `tests/test_car_following.py`
+    (new file, same assertions), the remaining 8 fixed in place.
+    **Still not confirmed by an actual `pytest` run** -- see Slice 10's
+    Validator doc, "Tooling/package validation", and the Status section
+    above.
+-   Two duplicate-definition bugs from the same refactor were found and
+    fixed separately (not part of this regression, already corrected):
+    `NextAircraftStates` and `FlightEvent`/`CollisionEvent` were each
+    defined twice (once under `artifacts/`, once under `stages/`);
+    `flow.py`'s `control()` called an undefined `decide_all` (now
+    restored as `stages/control.py`); several `stages/*.py` files
+    imported via a stray `Loom.src.loom....` prefix instead of `loom....`.
+
+**Net effect, updated post-Slice-10:** every "V1 is COMPLETE" checklist
+item below that depends on running the flow is now implemented again in
+source and verified by static/manual means (see Slice 10 docs); the one
+remaining gap against the original Slice 9 bar is that this has not yet
+been confirmed by an actual `pytest`/`ruff`/`mypy` run, for the
+environment reasons explained above. Historical note, accurate at the
+time it was written: none of those checklist items held against the
+repository as it stood immediately after the owner's refactor and
+before Slice 10 started.
 
 ## Agreed architecture
 
@@ -134,6 +213,7 @@ evidence that the architecture itself is wrong.
   7       Event detection                       COMPLETE
   8       Flow composition                      COMPLETE
   9       Integration and cleanup               COMPLETE
+  10      Core fix -- restore end-to-end flow   COMPLETE
 
 ### Slice 00 --- Repository and environment recovery
 
@@ -430,13 +510,90 @@ regression tests); new `tests/test_end_to_end.py`.
 the project owner (delivered in-chat, not repeated here) for the
 deferred PID-controller question and the collision-avoidance answer.
 
+### Slice 10 — Core fix: restore end-to-end flow
+
+**Status:** COMPLETE. Validator verdict `PASS`
+(`docs/implementation/slice-10-validator-results.md`), with one
+non-blocking follow-up: dynamic `pytest`/`ruff`/`mypy` execution has not
+happened against these changes (see that doc's "Tooling/package
+validation" and the Status section at the top of this file).
+
+**Summary:** the owner's own manual refactor (separating
+`artifacts/`/`stages/`, introducing `pilots/`) had left three things
+broken — `CarFollowingPilot` unimplemented, the `flight_dynamics_step`
+facade deleted, 9 test files pointing at the old flat-module layout.
+This slice restored all three: ported the full car-following law
+(Eq. 3-13) from the last validated pre-refactor source into
+`pilots/car_following.py`; rebuilt `flight_dynamics_step` over Reed's
+new `Session`/`Sampled` API (the old `Run` API this flow was built
+against has itself been retired upstream in Reed); fixed all 9 test
+files. Also fixed, as a related but independent correctness gap found
+along the way: `ControlCommand` was missing the planarity validation
+its pre-refactor ancestor had.
+
+**Files changed:** `src/loom/pilots/car_following.py` (full
+implementation); `src/loom/nodes/flight_dynamics/artifacts/control.py`
+(+`require_planar` call); `src/loom/nodes/flight_dynamics/stages/__init__.py`
+(new); `src/loom/nodes/flight_dynamics/flow.py` (full rewrite, `Sampled`
+annotations + `Session`-based `flight_dynamics_step`); `tests/test_control.py`
+deleted, `tests/test_car_following.py` new; `tests/test_perception.py`,
+`tests/test_final_state.py`, `tests/test_event_detection.py`,
+`tests/test_package_import.py`, `tests/test_kinematics.py`,
+`tests/test_domain_artifacts.py`, `tests/test_flow.py`,
+`tests/test_end_to_end.py` all updated.
+
+**Decisions:** see `docs/implementation/slice-10-architect-results.md`,
+"## Decisions" (9 numbered decisions) — most notably: keep the owner's
+own refactored `CarFollowingPilot` field shape rather than reverting it;
+mark five run-scoped `flow.py` inputs `Sampled` so a long-lived `Session`
+(needed by the Track B driver) can feed them once; do not restore
+`Observation.lane_direction` (the owner's current `Observation` shape
+takes precedence over silently reverting their own recent edit);
+`flight_dynamics_step` opens a fresh `Session` per call, keeping its
+one-step-per-call contract exact per invariant #8.
+
+**Validation:** `python3 -m py_compile` clean across `src/`, `tests/`,
+`examples/`; `grep` structural sweep found zero stale imports, zero
+duplicate definitions, zero missing-argument call sites; independent
+from-scratch numeric re-derivation of all 13 pure-float equation
+functions matched the original hand-computed `pytest.approx` values
+exactly. **Not run:** `pytest`, `ruff`, `mypy` — this repository's
+`.venv` contains native macOS binaries that cannot execute inside the
+Linux `device_bash` sandbox this slice was implemented from; see
+`docs/implementation/slice-10-validator-results.md` for the exact four
+commands the project owner should run in a real Terminal to close this
+gap.
+
+**Open questions carried forward:** none blocking. `not_to_do.md` and
+`flight_dynamics_taxonomy.md` were not cross-checked against the new
+package layout — flagged as non-blocking future work, worth a look
+before Slice 11 or later core-flow work.
+
+**Next:** `examples/flight_dynamics_viewer` (Track B) was waiting
+specifically on this slice closing (its own `AGENTS.md` refuses to
+start Step 1 until this file shows the regression resolved). That work
+starts next, under its own orchestrator and state file in that
+directory — see `examples/flight_dynamics_viewer/AGENTS.md`,
+`PLAN.md`, `IMPLEMENTATION_STATE.md`.
+
 ## What should happen next
 
-Nothing is pending for V1. All ten slices (0-9) are COMPLETE, delivered,
-tested (87 passed, 1 intentional skip), and self-validated against
-AGENTS.md's Architect/Implementer/Validator cycle; see the "Definition
-of V1 complete" checklist below for the final confirmation against each
-criterion.
+**Superseded twice over -- kept as historical record.** The original
+claim below ("nothing is pending") was accurate as of Slice 9; the
+regression note that superseded it pointed at Slice 10; Slice 10 is now
+COMPLETE (see "Regression found after V1, resolved in Slice 10" and the
+Slice 10 tracker entry above). The actual next step, as of this
+writing, is `examples/flight_dynamics_viewer` Track B, Step 1 -- see
+that directory's own `AGENTS.md`, `PLAN.md`, and
+`IMPLEMENTATION_STATE.md`, which are the process/state documents for
+that track (deliberately separate from this file, per that `AGENTS.md`'s
+"State file" section).
+
+Nothing was pending for V1 as of Slice 9. All ten slices (0-9) were
+COMPLETE, delivered, tested (87 passed, 1 intentional skip), and
+self-validated against AGENTS.md's Architect/Implementer/Validator
+cycle; see the "Definition of V1 complete" checklist below for the
+confirmation recorded against each criterion at that time.
 
 Any further work is future work outside this flow's ownership boundary,
 not a continuation of V1:

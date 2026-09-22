@@ -35,8 +35,8 @@ from types import MappingProxyType
 import numpy as np
 
 from loom.models.aircraft import AircraftId, AircraftStates
-from loom.nodes.flight_dynamics.observation import Observation, Observations
-from loom.nodes.flight_dynamics.operating_conditions import OperatingConditions
+from loom.nodes.flight_dynamics.artifacts.observation import Observation, Observations
+from loom.models.operating_conditions import OperatingConditions
 
 
 def perceive(

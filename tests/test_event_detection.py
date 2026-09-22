@@ -9,8 +9,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from loom.nodes.flight_dynamics.event_detection import CollisionEvent, detect_events
-from loom.nodes.flight_dynamics.trajectory import Trajectory
+from loom.nodes.flight_dynamics.artifacts.events import CollisionEvent
+from loom.nodes.flight_dynamics.artifacts.trajectory import Trajectory
+from loom.nodes.flight_dynamics.stages.event_detection import detect_events
 
 
 def _trajectory(aircraft_id: str, p0, p1) -> Trajectory:
@@ -105,11 +106,11 @@ def test_detect_events_from_trajectories_wraps_detect_events() -> None:
     `test_head_on_crossing_detected_at_midpoint` above, whose expected
     values are already hand-computed there.
     """
-    from loom.nodes.flight_dynamics.event_detection import (
-        Events,
+    from loom.nodes.flight_dynamics.artifacts.events import Events
+    from loom.nodes.flight_dynamics.artifacts.trajectory import Trajectories
+    from loom.nodes.flight_dynamics.stages.event_detection import (
         detect_events_from_trajectories,
     )
-    from loom.nodes.flight_dynamics.trajectory import Trajectories
 
     a = _trajectory("a", [0, 0, 0], [10, 0, 0])
     b = _trajectory("b", [10, 0, 0], [0, 0, 0])
