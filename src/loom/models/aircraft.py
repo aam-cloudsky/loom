@@ -14,62 +14,34 @@ ownership in one mutable class, violating the taxonomy on both counts.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+
 from dataclasses import dataclass
-from functools import cached_property
-from types import MappingProxyType
-
-import numpy as np
-
-from loom.models.geometry import require_planar
+from loom.models.quantities import Position, Velocity, Acceleration
 
 AircraftId = str
 
 
-@dataclass(frozen=True)
+@dataclass
 class Aircraft:
-    """Stable identity and physical limits. Never mutated once created."""
-
     id: AircraftId
+
+    # Physical properties
+    radius: float
+
+    # Physical limits
     v_max: float
     a_max: float
     b_max: float
+    j_max: float
+
+    # Dynamic state
+    position: Position
+    velocity: Velocity
+    acceleration: Acceleration
+
+    t_react: float = 0
 
 
-@dataclass(frozen=True)
-class AircraftState:
-    """One aircraft's position and velocity at a simulation instant.
-
-    Position and velocity are 3-vectors with z locked at 0 for V1 (see
-    `loom.models.geometry`).
-    """
-
-    aircraft_id: AircraftId
-    position: np.ndarray
-    velocity: np.ndarray
-
-    def __post_init__(self) -> None:
-        require_planar("position", self.position)
-        require_planar("velocity", self.velocity)
-
-
-@dataclass(frozen=True)
-class AircraftStates:
-    """Immutable snapshot (X_t) of every aircraft state in one flow step.
-
-    All decisions in one step observe the same snapshot
-    (flight_dynamics_taxonomy.md, invariant I1 in not_to_do.md). This type is
-    the enforcement point: it is constructed once per step and never mutated.
-    """
-
-    states: tuple[AircraftState, ...]
-
-    @cached_property
-    def by_id(self) -> Mapping[AircraftId, AircraftState]:
-        return MappingProxyType({s.aircraft_id: s for s in self.states})
-
-    def __iter__(self) -> Iterator[AircraftState]:
-        return iter(self.states)
-
-    def __len__(self) -> int:
-        return len(self.states)
+@dataclass
+class AircraftNeighborhood:
+    neighborhood: list[Aircraft]

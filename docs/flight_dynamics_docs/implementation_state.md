@@ -16,16 +16,39 @@ resolution.
 `IMPLEMENTATION_STATE.md` in that directory) -- Slice 10 closing is
 exactly the prerequisite that track was waiting on.
 
-**One follow-up outside this sandbox's reach:** `pytest -v`,
-`ruff check src/ tests/`, `ruff format --check src/ tests/`, and
-`mypy src/` have not been dynamically run against Slice 10's changes by
-anyone -- this repository's `.venv` contains native macOS binaries that
-cannot execute inside the Linux `device_bash` sandbox these changes were
-made from. See `docs/implementation/slice-10-validator-results.md`,
-"Tooling/package validation", for the full explanation and the exact
-four commands to run in a real Terminal to close this out. Nothing about
-Track B is blocked on this -- Track B has the same sandbox constraint
-and documents it the same way.
+**Update -- the owner ran the real commands.** `uv run pytest -v` and
+`uv run ruff check src/ tests/` were run for real in the owner's own
+Terminal after Slice 10. Result: 87 passed / 2 failed / 1 skipped, plus
+3 ruff findings. Both failures and all three lint findings were real,
+pre-existing gaps in Slice 10's own `grep`-based sweep, not new
+regressions from anything after Slice 10 -- and both are now fixed:
+
+-   `test_package_import.py::test_package_tree_is_discoverable` and
+    `::test_state_import_cycle_is_broken` asserted `loom.legacy.*`
+    exists. It does not -- the owner's own manual refactor deleted
+    `src/loom/legacy/` entirely (confirmed via `git status`: every file
+    under it shows `D` against the pre-refactor commit, a clean, total
+    removal, not a partial/accidental one). Slice 10's own sweep only
+    grepped for the flight-dynamics-specific stale imports it was
+    scoped to fix, not this unrelated, already-broken assertion.
+    Fixed: both tests updated/removed to match the owner's own decision
+    (`not_to_do.md`'s "do not delete legacy code until... explicitly
+    rejected" -- the owner's own deletion *is* that explicit rejection).
+-   Three `ruff` import-order/`__all__`-sort findings in
+    `artifacts/__init__.py` and `stages/perception.py`, introduced by
+    Slice 10's own edits to those files and never caught because `ruff`
+    could not run in this sandbox. Fixed by hand, matching `ruff`'s own
+    suggested diff exactly (verified against the pasted `ruff check`
+    output field for field).
+
+**Still outside this sandbox's reach:** `ruff format --check src/ tests/`
+and `mypy src/` have still not been run against these two fixes, and
+`pytest`/`ruff` have not been *re*-run to confirm the fixes actually
+resolve what they were meant to resolve -- both remain the owner's own
+next step, same underlying reason as before (native macOS `.venv`
+binaries, Linux `device_bash` sandbox). See
+`docs/implementation/slice-10-validator-results.md`, "Tooling/package
+validation".
 
 ## Regression found after V1, resolved in Slice 10
 
