@@ -183,6 +183,7 @@ class FormationDynamics:
             min(
                 acceleration_speed,
                 v_max,
+                lane.cruise_speed,
                 braking_speed,
             )
         )

@@ -12,11 +12,16 @@ class Neighborhood:
     def __init__(self, aircrafts: list[Aircraft]) -> None:
         self.aircrafts = aircrafts
 
-        self._tree = cKDTree(
-            np.asarray([
-                aircraft.position
-                for aircraft in aircrafts
-            ])
+        # cKDTree cannot be built from an empty point set.
+        self._tree = (
+            cKDTree(
+                np.asarray([
+                    aircraft.position
+                    for aircraft in aircrafts
+                ])
+            )
+            if aircrafts
+            else None
         )
 
         self._max_radius = max(
@@ -30,6 +35,9 @@ class Neighborhood:
         aircraft: Aircraft,
     ) -> list[Aircraft]:
         """Return aircraft within a surface-to-surface distance."""
+
+        if self._tree is None:
+            return []
 
         query_radius = (
             distance

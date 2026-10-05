@@ -30,10 +30,17 @@ dev = [
     "pytest>=8",
     "ruff>=0.9",
 ]
+# Interactive examples only; never a runtime dependency of Loom.
+examples = [
+    "pygame-ce>=2.5",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --strict-markers --strict-config"
+markers = [
+    "slow: long-running simulation (deselect with -m 'not slow')",
+]
 filterwarnings = ["error"]
 
 [tool.ruff]

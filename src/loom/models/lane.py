@@ -8,12 +8,15 @@ The lane itself does not contain aircraft or reference particles. Formation
 state and formation dynamics are modeled separately.
 """
 
+import math
 from dataclasses import dataclass
 from functools import cached_property
 
 import numpy as np
 
 from loom.models.quantities import Position, Speed
+
+NO_CRUISE_CAP = Speed(math.inf)
 
 
 @dataclass
@@ -25,11 +28,18 @@ class Lane:
     width: float
     min_speed: Speed
     capacity_reserved: float
+    cruise_speed: Speed = NO_CRUISE_CAP
+    """Operational cap on the reference speed (no cap by default)."""
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.capacity_reserved < 1.0:
             raise ValueError(
                 "capacity_reserved must satisfy 0 <= capacity_reserved < 1"
+            )
+
+        if not self.cruise_speed > self.min_speed:
+            raise ValueError(
+                "cruise_speed must be greater than min_speed"
             )
 
         if self.length == 0.0:

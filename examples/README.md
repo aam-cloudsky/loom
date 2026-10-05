@@ -34,3 +34,27 @@ flow's own `docs/flight_dynamics_docs/`.
 **Note:** `examples/` is intentionally outside `pyproject.toml`'s
 `ruff` `src = [...]` and pytest `testpaths = [...]` — it is neither
 production code nor a test suite, so lint and tests never touch it.
+
+## `aircraft_motion_free_rider`
+
+Interactive sandbox for the multi-rate aircraft-motion flow
+(`loom.nodes.aircraft_motion.flow`): one 5 km lane of compliant traffic,
+physics at 240 Hz, pilot decisions at 15 Hz, rendering at about 60 FPS, plus
+one user-controlled **free rider**. The free rider is a physical aircraft that
+compliant pilots see through the `Neighborhood`, but it belongs to no
+`Formation`, has no reference particle and no pilot.
+
+```bash
+uv run --group examples python examples/aircraft_motion_free_rider/example.py
+```
+
+The map is static (the view only jumps when the free rider leaves it).
+Controls: arrows/WASD fly (desired velocity; release to hover), Shift slow,
+Space hover, `[`/`]` simulation speed, mouse wheel zoom, drag to pan, C centre
+on the free rider, R interaction radii, P pause, Esc quit.
+
+Headless run with a scripted free rider (no pygame needed):
+
+```bash
+uv run python examples/aircraft_motion_free_rider/example.py --headless --duration 600
+```

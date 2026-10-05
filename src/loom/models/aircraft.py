@@ -21,7 +21,7 @@ from loom.models.quantities import Position, Velocity, Acceleration
 AircraftId = str
 
 
-@dataclass
+@dataclass(eq=False)
 class Aircraft:
     id: AircraftId
 

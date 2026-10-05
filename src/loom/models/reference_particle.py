@@ -5,7 +5,7 @@ from loom.models.aircraft import Aircraft
 from loom.models.quantities import Position, Velocity
 
 
-@dataclass
+@dataclass(eq=False)
 class ReferenceParticle:
     """Reference associated with an aircraft."""
 
