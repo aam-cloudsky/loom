@@ -1,0 +1,194 @@
+"""Compliant aircraft pilot based on dynamic artificial potential fields.
+
+The pilot tracks a moving reference particle while avoiding nearby aircraft.
+Each aircraft acts independently using its own state, reference particle, and
+the observable position and velocity of neighboring aircraft. The commanded acceleration is obtained from a normalized artificial potential
+field:
+
+    a_cmd = a_max (f_att + sum_j f_rep,ij)
+
+The attractive field is a proportional-derivative tracking law:
+
+    f_att =
+        -(p_i - p_r) / d_safe
+        -(v_i - v_r) / (||v_i|| + ||v_r||)
+
+where ``d_safe`` is derived from the aircraft reaction and braking capability:
+
+    d_safe = v_max t_react + v_max^2 / (2 b_max)
+
+Aircraft within this surface-to-surface distance are treated as dynamic
+obstacles. For each neighbor ``j``, the repulsive field is
+
+    f_rep,ij =
+        r_hat_ji 2^(-c_ij / d_safe)
+        [1 + v_bar_rel max(0, cos(theta_ij))]
+
+where ``c_ij`` is the surface-to-surface clearance, ``r_hat_ji`` points away
+from the neighboring aircraft, and the dynamic term increases repulsion when
+the aircraft are approaching each other.
+
+The dynamic obstacle formulation is inspired by Choi and Choi (2025), which
+uses the angle between relative position and relative velocity to characterize
+dynamic obstacle influence. The formulation used here additionally retains
+relative-speed magnitude and normalizes spatial and velocity quantities using
+aircraft-dependent physical scales. The pilot produces only commanded acceleration. Physical acceleration and
+jerk (jolt) constraints are handled by the actuator layer.
+
+References
+----------
+Choi, J. and Choi, Y. (2025). Path Planning for Unmanned Aerial Vehicle:
+A-Star-Guided Potential Field Method. Drones, 9(8), 545.
+https://doi.org/10.3390/drones9080545
+
+Wang, N., Dai, J., and Ying, J. (2021). UAV Formation Obstacle Avoidance
+Control Algorithm Based on Improved Artificial Potential Field and Consensus.
+International Journal of Aeronautical and Space Sciences, 22, 1413-1427.
+https://doi.org/10.1007/s42405-021-00407-6
+
+Goncalves, V. M., Chaikalis, D., Tzes, A., and Khorrami, F. (2024).
+Safe multi-agent drone control using control barrier functions and acceleration
+fields. Robotics and Autonomous Systems, 172, 104601.
+https://doi.org/10.1016/j.robot.2023.104601
+"""
+
+import numpy as np
+
+from loom.models.aircraft import Aircraft
+from loom.models.reference_particle import ReferenceParticle
+from loom.models.quantities import Acceleration
+from loom.nodes.aircraft_motion.neighborhood import Neighborhood
+from loom.nodes.aircraft_motion.pilot.base import Pilot
+
+
+class CompliantPilot(Pilot):
+    """Track a moving reference while avoiding neighboring aircraft."""
+
+    def __call__(
+        self,
+        aircraft: Aircraft,
+        reference: ReferenceParticle,
+        # todo: better naming for neighborhood... maybe, neighborhood factory?
+        neighborhood: Neighborhood,
+    ) -> Acceleration:
+        """Return the commanded acceleration for an aircraft."""
+        safety_distance = self._safety_distance(aircraft)
+        field = self._potential_field(
+            safety_distance, aircraft, reference, neighborhood)
+
+        return Acceleration(
+            aircraft.a_max * field
+        )
+
+    def _safety_distance(self, aircraft: Aircraft) -> float:
+        speed = aircraft.v_max
+        braking = aircraft.b_max
+        t_react = aircraft.t_react
+
+        return speed * t_react + (speed ** 2) / (2 * braking)
+
+    def _potential_field(
+        self,
+        safety_distance: float,
+        aircraft: Aircraft,
+        reference: ReferenceParticle,
+        neighborhood: Neighborhood,
+    ) -> np.ndarray:
+        """Compute the resultant artificial potential field."""
+
+        neighbors = neighborhood.nearby(
+            safety_distance,
+            aircraft,
+        )
+
+        attractive_field = self._attractive_field(
+            safety_distance,
+            aircraft,
+            reference,
+        )
+
+        repulsive_field = self._repulsive_field(
+            safety_distance,
+            aircraft,
+            neighbors,
+        )
+
+        return attractive_field + repulsive_field
+
+    def _attractive_field(
+        self,
+        safety_distance: float,
+        aircraft: Aircraft,
+        reference: ReferenceParticle,
+    ) -> np.ndarray:
+
+        EPSILON = 1e-10
+
+        position_error = aircraft.position - reference.position
+        velocity_error = aircraft.velocity - reference.velocity
+
+        speed_scale = (
+            np.linalg.norm(reference.velocity)
+            + np.linalg.norm(aircraft.velocity)
+            + EPSILON
+        )
+
+        proportional_gain = 1 / safety_distance
+        derivative_gain = 1 / speed_scale
+
+        return - proportional_gain * position_error - derivative_gain * velocity_error
+
+    def _repulsive_field(self, safety_distance: float, aircraft: Aircraft, neighbors: list[Aircraft]) -> np.ndarray:
+        """Compute the resultant repulsive field from nearby aircraft."""
+
+        resultant_repulsion: np.ndarray = np.zeros_like(aircraft.position)
+        for neighbor in neighbors:
+            resultant_repulsion += self._repulsion(
+                safety_distance, aircraft, neighbor)
+
+        return resultant_repulsion
+
+    def _repulsion(
+        self,
+        safety_distance: float,
+        aircraft: Aircraft,
+        neighbor: Aircraft,
+    ) -> np.ndarray:
+        """Compute the repulsive field generated by a neighboring aircraft."""
+
+        EPSILON = 1e-10
+
+        radial_vector = aircraft.position - neighbor.position
+        distance = np.linalg.norm(radial_vector)
+        clearance = distance - (aircraft.radius + neighbor.radius)
+        normalized_clearance = clearance / safety_distance
+
+        radial_direction = radial_vector / (distance + EPSILON)
+        mod_radial_direction = np.linalg.norm(radial_direction)
+
+        relative_velocity = neighbor.velocity - aircraft.velocity
+
+        speed_scale = (
+            np.linalg.norm(neighbor.velocity)
+            + np.linalg.norm(aircraft.velocity)
+        )
+
+        mod_relative_velocity = np.linalg.norm(relative_velocity)
+
+        normalized_relative_speed = (
+            mod_relative_velocity / (speed_scale + EPSILON)
+        )
+
+        projection = np.dot(radial_direction, relative_velocity,)
+
+        norm = (mod_radial_direction * mod_relative_velocity + EPSILON)
+
+        cosen_theta = projection / norm
+
+        relative_closing_speed = (
+            normalized_relative_speed * max(0.0, cosen_theta))
+
+        return radial_direction * (
+            np.exp2(-normalized_clearance)
+            * (1.0 + relative_closing_speed)
+        )

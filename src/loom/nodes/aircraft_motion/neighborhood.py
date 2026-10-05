@@ -26,8 +26,8 @@ class Neighborhood:
 
     def nearby(
         self,
-        aircraft: Aircraft,
         distance: float,
+        aircraft: Aircraft,
     ) -> list[Aircraft]:
         """Return aircraft within a surface-to-surface distance."""
 
