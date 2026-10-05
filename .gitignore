@@ -216,3 +216,26 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# UV
+# Lock files are not versioned for this library.
+uv.lock
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# macOS resource forks
+._*
+
+# Files that may appear on external volumes
+.Spotlight-V100
+.Trashes
+.fseventsd
+.TemporaryItems
+
+# Python virtual environment
+
+.venv/
