@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 license = { file = "LICENSE" }
 dependencies = [
     "numpy>=2.5.3",
+    "pyyaml>=6.0",
     "reed-sync",
     "scipy>=1.18.1",
 ]
@@ -27,6 +28,7 @@ reed-sync = { git = "https://github.com/aam-cloudsky/Reed.git" }
 [dependency-groups]
 dev = [
     "mypy>=1.14",
+    "types-PyYAML>=6.0",
     "pytest>=8",
     "ruff>=0.9",
 ]

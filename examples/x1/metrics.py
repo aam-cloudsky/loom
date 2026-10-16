@@ -25,6 +25,18 @@ MAX_OVERSHOOT_RATIO = 0.10
 COMPLETION_MARGIN = 10.0  # s after the reference reaches the destination
 
 
+@dataclass(frozen=True)
+class Thresholds:
+    """Acceptance thresholds; defaults are the values fixed in section 12.1."""
+
+    max_tracking_error: float = MAX_TRACKING_ERROR
+    cruise_rms_position: float = CRUISE_RMS_POSITION
+    cruise_rms_velocity: float = CRUISE_RMS_VELOCITY
+    max_overshoot_ratio: float = MAX_OVERSHOOT_RATIO
+    completion_margin: float = COMPLETION_MARGIN
+    cruise_hold: float = CRUISE_HOLD
+
+
 @dataclass
 class Criterion:
     name: str
@@ -50,7 +62,7 @@ def tracking_errors(s: Series) -> tuple[np.ndarray, np.ndarray]:
 
 
 def cruise_window(
-    t: np.ndarray, reference_speed: np.ndarray, cruise: float
+    t: np.ndarray, reference_speed: np.ndarray, cruise: float, hold: float = CRUISE_HOLD
 ) -> tuple[int, int] | None:
     """Return [start, end) indices of the cruise window, or None.
 
@@ -71,7 +83,7 @@ def cruise_window(
             start = None
     if best is None:
         return None
-    first = int(np.searchsorted(t, t[best[0]] + CRUISE_HOLD))
+    first = int(np.searchsorted(t, t[best[0]] + hold))
     return (first, best[1]) if first < best[1] - 1 else None
 
 
@@ -103,9 +115,11 @@ def evaluate(
     cruise_speed: float,
     reference_arrival_time: float | None,
     completion_time: float | None,
+    thresholds: Thresholds | None = None,
 ) -> dict[str, object]:
     """Evaluate every X1 criterion and return a JSON-ready dictionary."""
 
+    th = Thresholds() if thresholds is None else thresholds
     e_p, e_v = tracking_errors(s)
     speed = np.linalg.norm(s.v, axis=1)
     accel = np.linalg.norm(s.a, axis=1)
@@ -123,7 +137,7 @@ def evaluate(
     )
 
     reference_speed = np.linalg.norm(s.vr, axis=1)
-    window = cruise_window(s.t, reference_speed, cruise_speed)
+    window = cruise_window(s.t, reference_speed, cruise_speed, th.cruise_hold)
     if window is None:
         rms_p = rms_v = None
         converging: bool | None = None
@@ -145,7 +159,7 @@ def evaluate(
     deadline = (
         None
         if reference_arrival_time is None
-        else reference_arrival_time + COMPLETION_MARGIN
+        else reference_arrival_time + th.completion_margin
     )
     if completion_time is None:
         completed_in_time: bool | None = False
@@ -166,20 +180,20 @@ def evaluate(
         Criterion(
             "max e_p (m)",
             float(e_p.max()),
-            f"<= {MAX_TRACKING_ERROR}",
-            bool(e_p.max() <= MAX_TRACKING_ERROR),
+            f"<= {th.max_tracking_error}",
+            bool(e_p.max() <= th.max_tracking_error),
         ),
         Criterion(
             "cruise RMS e_p (m)",
             rms_p,
-            f"<= {CRUISE_RMS_POSITION}",
-            None if rms_p is None else rms_p <= CRUISE_RMS_POSITION,
+            f"<= {th.cruise_rms_position}",
+            None if rms_p is None else rms_p <= th.cruise_rms_position,
         ),
         Criterion(
             "cruise RMS e_v (m/s)",
             rms_v,
-            f"<= {CRUISE_RMS_VELOCITY}",
-            None if rms_v is None else rms_v <= CRUISE_RMS_VELOCITY,
+            f"<= {th.cruise_rms_velocity}",
+            None if rms_v is None else rms_v <= th.cruise_rms_velocity,
         ),
         Criterion(
             "cruise convergence e_p(end) - e_p(start) (m)",
@@ -190,13 +204,13 @@ def evaluate(
         Criterion(
             "longitudinal overshoot ratio",
             ratio,
-            f"<= {MAX_OVERSHOOT_RATIO}",
-            ratio <= MAX_OVERSHOOT_RATIO,
+            f"<= {th.max_overshoot_ratio}",
+            ratio <= th.max_overshoot_ratio,
         ),
         Criterion(
             "mission completion time (s)",
             completion_time,
-            "<= T_ref + 10 s"
+            f"<= T_ref + {th.completion_margin:g} s"
             + (
                 " (aircraft arrived before its reference)"
                 if deadline is None

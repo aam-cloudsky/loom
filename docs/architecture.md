@@ -300,6 +300,7 @@ src/loom/
 │   ├── corridor.py                 new
 │   ├── mission.py                  new: Mission, reference_of, lane_of
 │   └── registry.py                 new: AircraftRegistry
+├── config.py                       YAML world configuration: schema, validation, build_simulation, make_aircraft
 ├── nodes/                          operations on the domain (historical name)
 │   ├── aircraft_motion/            advance(active_aircraft, dt); dynamics; kinematics; neighborhood
 │   ├── reference_motion/           advance(lane, obstacles, dt); lane_dynamics (IDM)
@@ -402,6 +403,12 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
   - `dispatch` is the caller's policy, applied after completions and before decisions;
   - the observers are read-only.
 - Obstacles are passed as `()` to reference motion; derived obstacles belong to X3.
+- **Configuration files (`loom.config`, YAML).**
+  - Loom reads the `world` section: time stepping (exact fractions such as `1/15` allowed), aircraft types, and corridors with their lanes.
+  - Any other section (for example `experiment`) is returned untouched for the consumer.
+  - Validation is strict: unknown or missing keys and invalid values raise `ConfigError` naming the entry.
+  - The X1 world built from `examples/x1/x1.yaml` is bit-identical to the code-built one.
+  - Dependency added: `pyyaml` (`types-PyYAML` for mypy). `uv.lock` must be refreshed with `uv lock`.
 
 **X1 result** (`examples/x1/run.py`; metrics recomputed independently, all values identical):
 

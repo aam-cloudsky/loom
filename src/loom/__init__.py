@@ -6,6 +6,14 @@ simulate the world through this public API. Loom provides mechanisms
 (which aircraft, what demand, when to dispatch, when to stop).
 """
 
+from loom import config
+from loom.config import (
+    ConfigError,
+    LoadedConfig,
+    WorldConfig,
+    build_simulation,
+    make_aircraft,
+)
 from loom.models.aircraft import Aircraft, AircraftId
 from loom.models.corridor import Corridor
 from loom.models.formation import Formation
@@ -41,11 +49,13 @@ __all__ = [
     "AircraftId",
     "AircraftRegistry",
     "CompliantPilot",
+    "ConfigError",
     "Corridor",
     "DispatchPolicy",
     "Formation",
     "InvariantViolation",
     "Lane",
+    "LoadedConfig",
     "Mission",
     "Missions",
     "Neighborhood",
@@ -58,13 +68,17 @@ __all__ = [
     "Speed",
     "Time",
     "Velocity",
+    "WorldConfig",
     "activate",
+    "build_simulation",
     "check_invariants",
     "complete_arrived",
     "complete_mission",
+    "config",
     "deactivate",
     "decision_interval",
     "lane_of",
+    "make_aircraft",
     "reference_of",
     "run",
     "start_mission",

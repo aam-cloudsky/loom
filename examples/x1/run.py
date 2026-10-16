@@ -16,6 +16,7 @@ A failing criterion is a result, not an error: the script reports it.
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import time
@@ -31,11 +32,15 @@ import scenario
 import loom
 
 OUTPUT = Path(__file__).resolve().parent / "output"
-MAX_DURATION = 600.0  # s of simulated time; X1 completes long before
 
 
-def simulate(physics_dt: float, decision_dt: float = 1.0 / 15.0) -> dict[str, object]:
-    sim, mission = scenario.build(physics_dt=physics_dt, decision_dt=decision_dt)
+def simulate(
+    config: loom.LoadedConfig, physics_dt: float | None = None
+) -> dict[str, object]:
+    settings = scenario.experiment(config)
+    sim, mission = scenario.build(config, physics_dt=physics_dt)
+    physics_dt = sim.config.physics_dt
+    max_duration = float(settings["max_duration"])
     plane, reference = mission.aircraft, mission.reference
     lane = loom.lane_of(mission)
     rows: list[np.ndarray] = []
@@ -63,7 +68,7 @@ def simulate(physics_dt: float, decision_dt: float = 1.0 / 15.0) -> dict[str, ob
             state["reference_arrival"] = s.time
 
     started = time.perf_counter()
-    while sim.time < MAX_DURATION and state["completion"] is None:
+    while sim.time < max_duration and state["completion"] is None:
         done = loom.decision_interval(sim, on_physics_step=observe)
         if any(m is mission for m in done):
             # Completed at this decision boundary: the arrival happened during
@@ -95,6 +100,7 @@ def simulate(physics_dt: float, decision_dt: float = 1.0 / 15.0) -> dict[str, ob
         cruise_speed=lane.cruise_speed,
         reference_arrival_time=state["reference_arrival"],
         completion_time=arrival_time,
+        thresholds=metrics.Thresholds(**settings["criteria"]),
     )
     result["reported"]["mission_completed_at_boundary_s"] = state["completion"]  # type: ignore[index]
     result["reported"]["wall_clock_s"] = wall  # type: ignore[index]
@@ -149,7 +155,9 @@ def write_report(main: dict[str, object], sensitivity: list[dict[str, object]]) 
     return "\n".join(lines) + "\n"
 
 
-def figures(series: metrics.Series, result: dict[str, object]) -> list[str]:
+def figures(
+    series: metrics.Series, result: dict[str, object], limits: dict[str, float]
+) -> list[str]:
     try:
         import matplotlib
 
@@ -199,10 +207,11 @@ def figures(series: metrics.Series, result: dict[str, object]) -> list[str]:
 
     fig, axes = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
     axes[0].plot(t, e_p, color=blue)
-    axes[0].axhline(metrics.MAX_TRACKING_ERROR, color=muted, ls="--", lw=1)
+    max_error = result["criteria"][1]["threshold"].removeprefix("<= ")  # type: ignore[index]
+    axes[0].axhline(float(max_error), color=muted, ls="--", lw=1)
     axes[0].text(
         t[-1],
-        metrics.MAX_TRACKING_ERROR,
+        float(max_error),
         " max allowed (radius)",
         va="bottom",
         ha="right",
@@ -223,12 +232,12 @@ def figures(series: metrics.Series, result: dict[str, object]) -> list[str]:
     fig, axes = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
     axes[0].plot(t, np.linalg.norm(series.vr, axis=1), color=orange, label="reference")
     axes[0].plot(t, np.linalg.norm(series.v, axis=1), color=blue, label="aircraft")
-    axes[0].axhline(scenario.V_MAX, color=muted, ls="--", lw=1)
+    axes[0].axhline(limits["v_max"], color=muted, ls="--", lw=1)
     axes[0].set_ylabel("speed (m/s)")
     axes[0].legend(frameon=False, loc="lower center")
     axes[0].set_title("Speed and acceleration against the limits (dashed)", loc="left")
     axes[1].plot(t, np.linalg.norm(series.a, axis=1), color=blue)
-    axes[1].axhline(scenario.A_MAX, color=muted, ls="--", lw=1)
+    axes[1].axhline(limits["a_max"], color=muted, ls="--", lw=1)
     axes[1].set_ylabel("|a| (m/s^2)")
     axes[1].set_xlabel("simulation time (s)")
     fig.tight_layout()
@@ -253,9 +262,19 @@ def figures(series: metrics.Series, result: dict[str, object]) -> list[str]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Run the X1 experiment")
+    parser.add_argument("--config", default=None, help="YAML file (default: x1.yaml)")
+    args = parser.parse_args()
+    config = scenario.load(args.config)
+    settings = scenario.experiment(config)
     OUTPUT.mkdir(exist_ok=True)
-    main_run = simulate(1.0 / 240.0)
-    sensitivity = [simulate(dt) for dt in (1.0 / 120.0, 1.0 / 240.0, 1.0 / 480.0)]
+    main_run = simulate(config)
+    sensitivity = [
+        simulate(
+            config, loom.config.parse_number(dt, "experiment.sensitivity_physics_dt")
+        )
+        for dt in settings["sensitivity_physics_dt"]
+    ]
     series: metrics.Series = main_run["series"]  # type: ignore[assignment]
     np.savez(
         OUTPUT / "x1_series.npz",
@@ -277,7 +296,9 @@ def main() -> int:
     )
     report = write_report(main_run, sensitivity)
     (OUTPUT / "x1_report.md").write_text(report)
-    for path in figures(series, main_run["result"]):  # type: ignore[arg-type]
+    aircraft_type = config.world.aircraft_types[settings["aircraft_type"]]
+    limits = {"v_max": aircraft_type.v_max, "a_max": aircraft_type.a_max}
+    for path in figures(series, main_run["result"], limits):  # type: ignore[arg-type]
         print("figure:", path)
     print(report)
     return 0

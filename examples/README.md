@@ -12,12 +12,27 @@ uv sync --group examples
 uv pip install matplotlib   # optional, X1 figures
 ```
 
+## Configuration files
+
+Each example reads a YAML file next to it (`x1/x1.yaml`,
+`corridor_flow/corridor_flow.yaml`); pass another one with `--config`.
+
+- `world:` is read by Loom (`loom.config`): time stepping (exact fractions
+  such as `1/15` are allowed), aircraft types, corridors and lanes. Unknown
+  keys and invalid values are rejected with the path of the entry.
+- `experiment:` is read by the example: dispatch policy, run length, X1
+  acceptance criteria, viewer speed.
+
+The X1 criteria in `x1.yaml` were fixed before the experiment; changing them
+after seeing results turns a test into a fit.
+
 ## `x1/` — one aircraft follows its reference
 
 The first experiment of the simulation core (`docs/architecture.md` §12.1).
 
 ```bash
 uv run --group examples python examples/x1/run.py    # headless: metrics, report, figures
+uv run --group examples python examples/x1/run.py --config my_x1.yaml
 uv run --group examples python examples/x1/view.py   # interactive viewer
 ```
 

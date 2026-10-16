@@ -23,7 +23,8 @@ def load(path: Path, name: str) -> ModuleType:
 
 def test_x1_runs_and_reports_every_criterion() -> None:
     run = load(EXAMPLES / "x1" / "run.py", "x1_run")
-    outcome = run.simulate(1.0 / 240.0)
+    scenario = sys.modules["scenario"]
+    outcome = run.simulate(scenario.load())
     result = outcome["result"]
     names = [c["name"] for c in result["criteria"]]
     assert len(names) == 7
@@ -47,9 +48,12 @@ def test_viewer_runs_headless() -> None:
     pytest.importorskip("pygame")
     os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
     os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+    import loom
+
     view = load(EXAMPLES / "corridor_flow" / "view.py", "corridor_flow_view")
     viewer = sys.modules["viewer"]
-    app = viewer.Viewer(view.make_builder(4.0, 3), "test", speed=16.0)
+    config = loom.config.load(view.DEFAULT_CONFIG)
+    app = viewer.Viewer(view.make_builder(config, 4.0, 3), "test", speed=16.0)
     app.loop(max_frames=60)
     assert app.error is None
     assert app.sim.decisions > 0

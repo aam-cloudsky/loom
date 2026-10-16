@@ -1,0 +1,49 @@
+# X1: one compliant aircraft follows its reference along one corridor.
+#
+# `world` is read by Loom (loom.config): time stepping, aircraft types,
+# corridors and lanes. `experiment` is read by examples/x1 (the consumer):
+# dispatch, run length and acceptance criteria.
+
+world:
+  simulation:
+    decision_dt: 1/15          # s, pilot decision period (exact fraction)
+    physics_dt: 1/240          # s, must divide decision_dt exactly
+    check_invariants: true
+
+  aircraft_types:
+    uav:
+      radius: 2.08             # m
+      v_max: 20.0              # m/s
+      a_max: &a_max 5.6618720173484425   # m/s^2 = g * tan(30 deg bank)
+      b_max: *a_max            # m/s^2, braking
+      j_max: 20.0              # m/s^3, jolt (jerk)
+      t_react: 1.0             # s
+      pilot: compliant
+
+  corridors:
+    main:
+      origin: [0.0, 0.0, 0.0]
+      destination: [2000.0, 0.0, 0.0]
+      lanes:
+        - width: 50.0              # m
+          min_speed: 5.0           # m/s
+          cruise_speed: 15.0       # m/s (omit for no cruise cap)
+          capacity_reserved: 0.2   # R, separation gain 1 / (1 - R)
+
+experiment:
+  corridor: main
+  aircraft_type: uav
+  aircraft_id: uav-1
+  max_duration: 600.0              # s of simulated time
+  sensitivity_physics_dt: [1/120, 1/240, 1/480]
+
+  # Acceptance criteria, fixed BEFORE the experiment
+  # (docs/architecture.md section 12.1). Do not change them after seeing
+  # results: that would turn a test into a fit.
+  criteria:
+    max_tracking_error: 2.08       # m, the aircraft radius
+    cruise_rms_position: 0.10      # m
+    cruise_rms_velocity: 0.05      # m/s
+    max_overshoot_ratio: 0.10
+    completion_margin: 10.0        # s after the reference reaches the destination
+    cruise_hold: 10.0              # s at cruise speed before the cruise window starts
