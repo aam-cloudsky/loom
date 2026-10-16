@@ -1,6 +1,6 @@
 # Loom — Simulation Architecture
 
-**Status:** adopted direction (October 2026). The implementation is pending: the code still follows the previous model. See §12 for what changes.
+**Status:** adopted (October 2026). **Implemented for X1** on branch `x1-simulation-core`; implementation notes and the X1 result are in §12.2.
 **Scope:** the simulation core: aircraft, references, lanes, corridors, missions, and the time-stepping loop. Reed and any graph orchestration are **out of scope** (§11).
 
 ---
@@ -12,7 +12,7 @@ Loom simulates aircraft flying structured corridors (UAM).
 - A **pilot** commands the aircraft to track its reference while avoiding neighbors.
 - Non-compliant aircraft fly under the same physics without a reference, and appear to lanes as obstacles.
 
-This document fixes *who exists, who knows whom, who writes what, and in which order things happen*. Equations live in `docs/flight_dynamics_docs/equations.md`.
+This document fixes *who exists, who knows whom, who writes what, and in which order things happen*. Equations live in `docs/legacy/flight_dynamics_docs/equations.md` (kept; the rest of that folder describes the superseded design).
 
 ### 1.1 Role of Loom in the ecosystem
 
@@ -382,6 +382,47 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 - **Also reported, without pass/fail:** the e_p(t) and e_v(t) series, settling time, and sensitivity to dt.
 - **The cruise tolerances are a convention, not derived values** (accepted by Davi). They are fixed now so they cannot be tuned after seeing the result.
 
+### 12.2 Implementation status (2026-10-16)
+
+| Commit | Content |
+|---|---|
+| `43c2199` | S0: recovery point (previous refactor, V1 fix, this document) |
+| `78fa968` | S1–S6: registry, corridor, mission, Scenario operations, invariants, piloting, motion over active aircraft, simulation loop, public API, tests |
+| `3183e6d` | S6: fixes from an independent review of the core |
+| `a620a06` | S7: X1 experiment, interactive viewer, corridor-flow example |
+
+**Behaviour preservation.** A golden master captured at `43c2199` (n = 1 and 5 aircraft, 60 s, every physics step) is reproduced **bit-identically** by the new implementation, at node level and through the full loop. The IDM, APF, kinematics and dynamics formulas are unchanged.
+
+**Implementation notes (beyond or refining §6):**
+- `start_mission(..., progress=0, speed=0)`: optional along-lane initial state, validated (0 ≤ progress < L, speed ≥ 0; starting at rest needs min_speed > 0). It supports analytical steady-state starts (FR-S4).
+- `activate` rejects an aircraft that is already registered, even if inactive. Re-use (the pool) stays deferred.
+- `Simulation` rejects duplicated corridors and lanes. `decision_interval` rejects missions on corridors outside the simulation. `Corridor` requires its lanes to run along its axis (a lateral offset is allowed).
+- **Consumer hooks:**
+  - `decision_interval(sim, dispatch=None, on_physics_step=None)` and `run(sim, duration, dispatch, on_interval, on_physics_step)`;
+  - `dispatch` is the caller's policy, applied after completions and before decisions;
+  - the observers are read-only.
+- Obstacles are passed as `()` to reference motion; derived obstacles belong to X3.
+
+**X1 result** (`examples/x1/run.py`; metrics recomputed independently, all values identical):
+
+| Criterion | Value | Threshold | Result |
+|---|---|---|---|
+| physical limits every step | ratio 1.0 (jolt at its limit) | ≤ 1 (+1e-9) | pass |
+| max e_p | 20.47 m | ≤ 2.08 m | **fail** |
+| cruise RMS e_p | 0.517 m | ≤ 0.10 m | **fail** |
+| cruise RMS e_v | 0.165 m/s | ≤ 0.05 m/s | **fail** |
+| cruise convergence | −3.10 m | ≤ 0 | pass |
+| longitudinal overshoot ratio | 0.43 | ≤ 0.10 | **fail** |
+| mission completion | 135.08 s | ≤ T_ref + 10 s | pass* |
+
+\* The aircraft crossed s = L before its reference reached the destination, so the mission completed before T_ref existed. This is read as a pass and is flagged for confirmation.
+
+**Reading of the result:**
+- The compliant pilot behaves as an under-damped second-order tracker. Starting from rest, it lags its reference by up to 20.5 m about 6 s after dispatch, overshoots by 8.9 m, and decays over roughly 60 s.
+- The cruise window, defined as starting 10 s after the reference reaches cruise speed, still contains that decay.
+- The results are insensitive to the physics step (1/120, 1/240 and 1/480 s give the same numbers to three digits).
+- Per the authorization, nothing was tuned and no tolerance was changed.
+
 ## 13. Open questions
 
 1. Should a reference held at the destination act as a leader for the references behind it?
@@ -389,6 +430,8 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 3. Coupling: keep sequential, or switch to simultaneous?
 4. Split and merge (future): move the reference between formations, or create a new one? Invariant 3 must hold either way.
 5. Feasibility criterion for stopping behind a leader (hypothesis, X3).
+6. **X1 outcome:** what to do about the compliant pilot's transient (gain design, start-up policy, or criteria) is a modelling decision, not a code fix (§12.2).
+7. Completion when the aircraft arrives before its reference: confirm the reading of the completion criterion (§12.2).
 
 ---
 
