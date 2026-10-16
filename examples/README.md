@@ -5,26 +5,35 @@ external experiment repository would. They will move to an experiments
 repository later.
 
 Install the example dependencies once (pygame-ce for the viewer; matplotlib
-is optional, for the X1 figures):
+is optional, for the figures):
 
 ```bash
 uv sync --group examples
-uv pip install matplotlib   # optional, X1 figures
+uv pip install matplotlib   # optional, figures
 ```
 
 ## Configuration files
 
-Each example reads a YAML file next to it (`x1/x1.yaml`,
-`corridor_flow/corridor_flow.yaml`); pass another one with `--config`.
+Each example reads a YAML file next to it (`x1/x1.yaml`, `x2/x2.yaml`,
+`x3/x3.yaml`, `m3_flow/flow.yaml`, `corridor_flow/corridor_flow.yaml`); pass
+another one with `--config`.
 
 - `world:` is read by Loom (`loom.config`): time stepping (exact fractions
   such as `1/15` are allowed), aircraft types, corridors and lanes. Unknown
   keys and invalid values are rejected with the path of the entry.
-- `experiment:` is read by the example: dispatch policy, run length, X1
-  acceptance criteria, viewer speed.
+- `experiment:` is read by the example: dispatch or demand policy, run
+  length, acceptance criteria, viewer settings.
 
-The X1 criteria in `x1.yaml` were fixed before the experiment; changing them
-after seeing results turns a test into a fit.
+The criteria in `x1.yaml`, `x2.yaml` and `x3.yaml` were fixed before the
+experiments (`docs/architecture.md` §12.1, §12.3, §12.4); changing them after
+seeing results turns a test into a fit.
+
+| Example | Question | Result (2026-10-16) |
+|---|---|---|
+| `x1/` | Does one aircraft track its reference? | fail (transient of the compliant pilot; `docs/analysis/x1_compliant_pilot.md`) |
+| `x2/` | Do two compliant aircraft keep separation? | pass (both cases) |
+| `x3/` | Does a reference stop behind a hovering aircraft? | fail (no standstill term in the IDM gap) |
+| `m3_flow/` | How much traffic does the corridor carry? | measurement: saturates near 900 aircraft/h |
 
 ## `x1/` — one aircraft follows its reference
 
@@ -41,6 +50,57 @@ the experiment (physical limits, tracking error, cruise RMS, convergence,
 overshoot, completion). It writes `examples/x1/output/` (ignored by git):
 `x1_report.md`, `x1_metrics.json`, `x1_series.npz` and `fig_*.png`.
 A failing criterion is a result, not an error.
+
+## `x2/` — two compliant aircraft keep separation
+
+```bash
+uv run --group examples python examples/x2/run.py                    # both cases
+uv run --group examples python examples/x2/view.py --case desired_gap
+uv run --group examples python examples/x2/view.py --case sequential
+```
+
+`desired_gap` starts both aircraft at cruise speed, spaced at the IDM desired
+gap; `sequential` dispatches them from rest 6 s apart. Criterion: the bodies
+never touch (surface clearance > 0), physical limits hold, both missions
+complete. Tracking errors and the APF repulsion are reported. Writes
+`examples/x2/output/` (`x2_report.md`, `x2_metrics.json`, figures).
+
+## `x3/` — a stationary obstacle in the lane
+
+```bash
+uv run --group examples python examples/x3/run.py                    # both schemes
+uv run --group examples python examples/x3/view.py --scheme ballistic
+```
+
+A non-compliant aircraft hovers on the lane axis at 600 m. It is activated
+without a mission, so Loom derives it as an obstacle of the lane and the
+compliant aircraft's reference treats it as a leader. Each reference update
+scheme (`semi_implicit_euler`, `ballistic`) is run separately. Criteria: the
+reference never reaches the obstacle, stops at least both radii behind its
+centre, at rest; the aircraft keeps a positive clearance. An
+`InfeasibleSeparation` raised by Loom is reported as a result. Writes
+`examples/x3/output/`.
+
+## `m3_flow/` — demand, admission queue and traffic metrics
+
+```bash
+uv run --group examples python examples/m3_flow/run.py               # all demand levels
+uv run --group examples python examples/m3_flow/run.py --demand 300 1200
+uv run --group examples python examples/m3_flow/view.py --demand 900
+```
+
+Aircraft arrive at the corridor origin as a Poisson process (consumer policy)
+and wait in a `loom.OriginQueue`; `loom.admit` lets them in when the
+admission headway h_adm(R) has elapsed and the entry is clear.
+`loom.TrafficRecorder` measures throughput, depart delay, occupancy, speeds,
+minimum clearance, collisions and losses of separation; overlaps are detected
+at every physics step (`detect_overlaps: true`). The report compares the
+measured throughput with the analytical baselines (admission capacity,
+kinematic capacity, IDM desired-gap flow). No pass/fail. Writes
+`examples/m3_flow/output/` (`m3_report.md`, `m3_metrics.json`,
+`fig_m3_throughput.png`). Each level takes about 10–45 s of wall time.
+
+The viewer shows the origin queue length and the mean depart delay.
 
 ## `corridor_flow/` — several aircraft dispatched one after another
 

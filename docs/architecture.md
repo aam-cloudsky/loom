@@ -127,6 +127,7 @@ For lane ℓ at time t:
 - The effective leader of a reference is the nearest object ahead along the lane, among formation references and obstacles.
 - With a stationary obstacle, the references behind it brake and stop behind it.
 - Reference motion never moves obstacles.
+- **Implemented** in `simulation/obstacles.py` (`occupies`, `formation_members`, `lane_obstacles`). Formation membership is computed once per decision interval; the obstacles themselves are recomputed at every physics step, after aircraft motion (sequential coupling, §8), from the aircraft's current state.
 
 ---
 
@@ -276,11 +277,12 @@ def decision_interval(scenario, simulation, registry, missions, corridors, cfg):
 | IDM, planned speed v_ref(x) = min(v_acc, v_max, v_cruise, v_brake) | `nodes/reference_motion/lane_dynamics.py` | desired gap s* = β·(v·t_react + v²/2b) + closing term, β = 1/(1−R) |
 | compliant pilot (APF) | `models/pilot/compliant.py` | **sums** attraction to the reference and repulsion from neighbors |
 
-- **Reference update, experimental variant (X3).** Ballistic update with a stopping rule, as in MovSim's `Vehicle.updatePositionAndSpeed`:
-  - advance = v·h + ½·a·h² if a·h ≥ −v, otherwise −v²/(2a);
-  - v ← max(0, v + a·h).
+- **Reference update scheme** (`SimulationConfig.reference_update`, YAML `world.simulation.reference_update`):
+  - `semi_implicit_euler` (default): the original update, bit-identical to the golden master;
+  - `ballistic`: ballistic update with a stopping rule, as in MovSim's `Vehicle.updatePositionAndSpeed`: advance = v·h + ½·a·h² if a·h ≥ −v, otherwise −v²/(2a); v ← clip(v + a·h, 0, v_max).
 
-  It gives the correct stopping position. It does not by itself guarantee stopping before the leader; that needs a feasibility criterion, still a hypothesis.
+  The ballistic scheme gives the correct stopping position. It does not by itself guarantee stopping before the leader (X3, §12.4).
+- **Infeasibility is explicit (FR-R5, FR-D3).** Reference motion raises `InfeasibleSeparation` when a reference has a non-positive gap to its effective leader, or when an update would take it to or past its leader. The state is never silently corrected.
 - **Methodology note.** BlueSky *selects* between autopilot and conflict-resolution commands. Loom's compliant pilot *sums* attraction and repulsion. Selection-based pilots and velocity-obstacle methods (ORCA/RVO2) are possible future comparisons.
 
 ---
@@ -305,10 +307,28 @@ src/loom/
 │   ├── aircraft_motion/            advance(active_aircraft, dt); dynamics; kinematics; neighborhood
 │   ├── reference_motion/           advance(lane, obstacles, dt); lane_dynamics (IDM)
 │   └── piloting/                   new: decide(active_aircraft, missions, neighborhood) → writes aircraft.command
+├── metrics.py                      new (M3): TrafficRecorder, read-only observer (FR-E1, FR-E5)
 └── simulation/                     new
-    ├── simulation.py               Simulation.step(decision_dt): substeps of aircraft then reference motion
-    ├── scenario.py                 start_mission, complete_mission, admission, completion
+    ├── simulation.py               Simulation.step(decision_dt): substeps of aircraft then reference motion; Overlap detection (FR-W5)
+    ├── scenario.py                 activate, deactivate, start_mission, complete_mission, complete_arrived
+    ├── obstacles.py                new (X3): occupancy and derived obstacles (§5)
+    ├── admission.py                new (M3): admission headway, entry check, OriginQueue, admit (FR-S1)
     └── invariants.py               check of §7 invariants
+```
+
+Other folders:
+
+```
+docs/
+├── architecture.md                 this document
+├── analysis/                       analyses of experiment results (x1_compliant_pilot.md)
+├── implementation/                 slice records of earlier work
+└── legacy/                         superseded design documents
+examples/                           consumers of the public API (see examples/README.md)
+├── x1/  x2/  x3/                   verification experiments (§12.1, §12.3, §12.4)
+├── m3_flow/                        demand sweep through the admission queue (§12.5)
+├── corridor_flow/                  fixed-headway dispatch, viewer only
+└── viewer/                         pygame-ce frontend shared by the examples
 ```
 
 **Dependency rules:**
@@ -319,7 +339,7 @@ src/loom/
 - Loom imports neither SkyWeaver nor Reed (§1.1).
 
 **Examples and experiments.**
-- `examples/x1/` lives inside Loom for now and uses **only the public API**, exactly as an external experiment repository would. It will move to an experiments repository later.
+- `examples/` (X1, X2, X3, M3) live inside Loom for now and use **only the public API**, exactly as an external experiment repository would. It will move to an experiments repository later.
 - A public-API consumer test keeps examples and API in sync. This lesson comes from SkyWeaver, where examples drifted from the core API.
 
 ---
@@ -391,6 +411,10 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 | `78fa968` | S1–S6: registry, corridor, mission, Scenario operations, invariants, piloting, motion over active aircraft, simulation loop, public API, tests |
 | `3183e6d` | S6: fixes from an independent review of the core |
 | `a620a06` | S7: X1 experiment, interactive viewer, corridor-flow example |
+| `d9949a0` | S8: documentation consolidation; old design documents moved to `docs/legacy/` |
+| `05f4594` | YAML world configuration (`loom.config`) |
+| `b98e274` | X1 analysis (`docs/analysis/x1_compliant_pilot.md`); X2; X3 with derived obstacles, `InfeasibleSeparation` and the ballistic option |
+| `248b014` | M3/M4: origin admission queue, traffic metrics, overlap detection, `examples/m3_flow` |
 
 **Behaviour preservation.** A golden master captured at `43c2199` (n = 1 and 5 aircraft, 60 s, every physics step) is reproduced **bit-identically** by the new implementation, at node level and through the full loop. The IDM, APF, kinematics and dynamics formulas are unchanged.
 
@@ -402,7 +426,7 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
   - `decision_interval(sim, dispatch=None, on_physics_step=None)` and `run(sim, duration, dispatch, on_interval, on_physics_step)`;
   - `dispatch` is the caller's policy, applied after completions and before decisions;
   - the observers are read-only.
-- Obstacles are passed as `()` to reference motion; derived obstacles belong to X3.
+- Obstacles are derived (§5) since `b98e274`. With no obstacle present the behavior is bit-identical to the golden master.
 - **Configuration files (`loom.config`, YAML).**
   - Loom reads the `world` section: time stepping (exact fractions such as `1/15` allowed), aircraft types, and corridors with their lanes.
   - Any other section (for example `experiment`) is returned untouched for the consumer.
@@ -430,15 +454,84 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 - The results are insensitive to the physics step (1/120, 1/240 and 1/480 s give the same numbers to three digits).
 - Per the authorization, nothing was tuned and no tolerance was changed.
 
+### 12.3 X2: two compliant aircraft keep separation
+
+**Setup** (`examples/x2/`): one 2 km corridor, two compliant aircraft. Two cases:
+- `desired_gap`: both start at cruise speed (15 m/s), spaced at the IDM desired gap s*(15) = 43.59 m;
+- `sequential`: both start at rest at the origin, the second 6 s after the first (consumer dispatch policy).
+
+**Criteria, fixed before running:** minimum surface clearance between the aircraft > 0; physical limits every step for both aircraft; both missions completed. Tracking errors are reported without pass/fail.
+
+| Case | Min clearance | Limits | Completed | Result |
+|---|---|---|---|---|
+| `desired_gap` | 39.43 m | pass | 2 | **pass** |
+| `sequential` | 39.46 m | pass | 2 | **pass** |
+
+**Reported findings:**
+- The IDM desired gap is not an IDM equilibrium when v equals the free speed v0: the equilibrium gap is s*(v)/√(1 − (v/v0)⁴), unbounded at v = v0. The follower brakes and the gap opens.
+- The minimum aircraft gap (43.6 m) is below the APF interaction distance (d_safe = 55.3 m), so compliant aircraft at nominal spacing repel each other (open decision S-02). The repulsion is active about 2 % (`desired_gap`) and 0.7 % (`sequential`) of the time and disturbs the tracking of the lead aircraft (cruise RMS e_p 1.26 m in `desired_gap`).
+
+### 12.4 X3: a stationary obstacle in the lane
+
+**Setup** (`examples/x3/`): one compliant aircraft with a mission; one non-compliant aircraft hovering on the lane axis at 600 m (activated without a mission, zero-acceleration pilot). Run once per reference-update scheme.
+
+**Criteria, fixed before running** (FR-R5, open decision 2 set to "bodies only"): the reference never reaches or passes the obstacle and no `InfeasibleSeparation` is raised; the final reference gap to the obstacle centre ≥ r_aircraft + r_obstacle = 4.16 m; the final reference speed ≤ 0.1 m/s; the aircraft–obstacle surface clearance stays > 0.
+
+| Scheme | No reach/pass | Final gap to centre | Final ref. speed | Min clearance | Result |
+|---|---|---|---|---|---|
+| `semi_implicit_euler` | **fail** (raised at 54.2 s) | 4.0e-5 m | 1.1e-7 m/s | 33.04 m | **fail** |
+| `ballistic` | **fail** (raised at 54.2 s) | 8.9e-6 m | 0.024 m/s | 33.07 m | **fail** |
+
+**Reading:**
+- Derived obstacles work: the hovering aircraft becomes the reference's leader and is never moved by reference motion.
+- The reference creeps to the obstacle's **centre**. The IDM desired gap s* = β·(v·t_react + v²/2b) + closing term has no standstill (jam-distance) term and no body sizes, so s* → 0 as v → 0. The feasibility margin (gap − 4.16 m) is negative from 45.1 s in both schemes.
+- The update scheme does not matter here: the defect is in the gap law, not in the integration. The aircraft itself stays 33 m away, because its pilot lags its reference and repels the obstacle.
+- `InfeasibleSeparation` makes the failure explicit instead of letting the reference tunnel through the obstacle (the previous behavior).
+- Nothing was tuned. Adding a standstill term s0 (as in the standard IDM and in MovSim) would change FR-R2 and is a decision for Davi.
+
+### 12.5 M3 and M4: traffic, admission and metrics
+
+**Mechanisms added (Loom):**
+- **Admission (FR-S1, AD-12)**, `simulation/admission.py`:
+  - headway from SkyCorridor: h_adm(R) = d(v_min)/v_min/(1 − R), with d(v) = v·t_react + v²/(2b);
+  - spatial entry check, as at SUMO insertion: no active aircraft closer to the lane origin than d(v_min) + both radii;
+  - `OriginQueue` (FIFO), retried at every decision boundary through `admit`; `AdmissionRecord.depart_delay` as SUMO's `departDelay`.
+- **Metrics (FR-E1, FR-E5)**, `metrics.py`: `TrafficRecorder` samples at decision boundaries (throughput, traversal time, mean travel and instant speed, minimum clearance, arrivals, occupancy). Safety definitions: *collision* = surface clearance < 0; *loss of separation* = consecutive aircraft (by progress) whose longitudinal surface gap is below the follower's d(v).
+- **Overlap detection (FR-W5, detect only)**: `SimulationConfig.detect_overlaps` records an `Overlap` for every overlapping pair at every physics step in `Simulation.overlaps`; the run continues.
+- Demand (Poisson arrivals) is a consumer policy (`examples/m3_flow/run.py`).
+
+**M3 measurement** (`examples/m3_flow/`): 500 m corridor, one lane, v_min 5 m/s, cruise 15 m/s, R = 0.2, 240 s per demand level, 60 s warm-up, seed 7. No pass/fail.
+
+Analytical baselines (FR-E3): admission capacity 1/h_adm = 1998 /h (1929 /h rounded to decision boundaries); kinematic capacity at cruise v/d(v) = 1549 /h; IDM desired-gap flow at cruise v/s*(v) = 1239 /h.
+
+| Demand /h | Throughput /h | Mean depart delay | Still queued | Mean occupancy | Losses of separation (samples) | Collisions | Overlaps |
+|---|---|---|---|---|---|---|---|
+| 300 | 280 | 0.14 s | 0 | 2.5 | 0 | 0 | 0 |
+| 600 | 660 | 1.7 s | 0 | 6.2 | 64 | 0 | 0 |
+| 900 | 880 | 9.0 s | 3 | 8.5 | 218 | 0 | 0 |
+| 1200 | 900 | 30.5 s | 22 | 8.9 | 269 | 0 | 0 |
+| 1800 | 900 | 59.0 s | 54 | 9.0 | 274 | 0 | 0 |
+| 2400 | 920 | 73.5 s | 87 | 9.0 | 274 | 0 | 0 |
+
+**Reading:**
+- The corridor saturates at about **900 /h**, below every analytical baseline. In saturation the median entry interval is 4.0 s against h_adm = 1.8 s: the binding constraint is the spatial entry check, because the previous aircraft leaves the origin slowly (it enters at 5 m/s and lags its reference, §12.2).
+- No collision and no overlap at any level. Losses of separation appear from 600 /h: aircraft enter at v_min with the leader closer than the follower's d(v) as both accelerate.
+- Without the spatial entry check (first attempt), repelled aircraft drifted behind the origin and new aircraft were inserted on top of them (min clearance −4.16 m). The check is therefore part of the admission rule.
+- **Performance (NFR-1):** about 41 s of wall time per 240 s level at saturation (≈ 9 aircraft), i.e. ≈ 87 decision rounds per second. The NFR-1 target (300) is not met; profiling is still pending (AD-7).
+
+**M4 coverage:** FR-S5 (derived obstacles, X3), FR-P4 (non-compliant pilot, X3), FR-W5 (overlap detection), FR-E5 (definitions above), FR-E4 (dt sensitivity in `examples/x1/run.py`). X3 itself fails (§12.4).
+
 ## 13. Open questions
 
 1. Should a reference held at the destination act as a leader for the references behind it?
-2. Admission parameters: headway rule (from SkyCorridor's `entry_delay`) and v, R for the first scenarios. When the entry is blocked, aircraft wait in an origin queue (SUMO insertion-queue pattern), and the entry delay is reported.
+2. Admission parameters. The rule is implemented (§12.5); v_min, R and the buffer for real scenarios remain open. **SkyCorridor discrepancy:** SkyCorridor applies R only at admission, while Loom also inflates the in-lane IDM gap by β = 1/(1 − R) (FR-R2). Applying R in both places may count it twice.
 3. Coupling: keep sequential, or switch to simultaneous?
 4. Split and merge (future): move the reference between formations, or create a new one? Invariant 3 must hold either way.
-5. Feasibility criterion for stopping behind a leader (hypothesis, X3).
+5. Feasibility for stopping behind a leader (X3, §12.4): the IDM gap has no standstill term, so references stop at the obstacle's centre. Add s0 (bodies, or bodies plus margin) to FR-R2?
 6. **X1 outcome:** what to do about the compliant pilot's transient (gain design, start-up policy, or criteria) is a modelling decision, not a code fix (§12.2).
 7. Completion when the aircraft arrives before its reference: confirm the reading of the completion criterion (§12.2).
+8. **S-02:** the pilot's interaction distance (55.3 m) exceeds the formation spacing (43.6 m), so compliant aircraft repel each other at nominal spacing (§12.3).
+9. **Corridor saturation (§12.5):** measured capacity ≈ 900 /h, limited by the slow departure from the origin. Is this the intended behavior of the entry rule, or should entry depend on references instead of aircraft?
 
 ---
 
