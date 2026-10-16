@@ -1,1 +1,69 @@
-"""loom."""
+"""Loom: simulation framework for aircraft traffic in structured corridors.
+
+Loom is the domain and world engine: experiments and applications build and
+simulate the world through this public API. Loom provides mechanisms
+(physics, missions, the step order); the code using Loom chooses policies
+(which aircraft, what demand, when to dispatch, when to stop).
+"""
+
+from loom.models.aircraft import Aircraft, AircraftId
+from loom.models.corridor import Corridor
+from loom.models.formation import Formation
+from loom.models.lane import NO_CRUISE_CAP, Lane
+from loom.models.mission import Mission, Missions, lane_of, reference_of
+from loom.models.pilot.base import Pilot
+from loom.models.pilot.compliant import CompliantPilot
+from loom.models.quantities import Acceleration, Position, Speed, Time, Velocity
+from loom.models.reference_particle import ReferenceParticle
+from loom.models.registry import AircraftRegistry
+from loom.nodes.aircraft_motion.neighborhood import Neighborhood
+from loom.simulation.invariants import InvariantViolation, check_invariants
+from loom.simulation.scenario import (
+    activate,
+    complete_arrived,
+    complete_mission,
+    deactivate,
+    start_mission,
+)
+from loom.simulation.simulation import (
+    DispatchPolicy,
+    Simulation,
+    SimulationConfig,
+    decision_interval,
+    run,
+)
+
+__all__ = [
+    "NO_CRUISE_CAP",
+    "Acceleration",
+    "Aircraft",
+    "AircraftId",
+    "AircraftRegistry",
+    "CompliantPilot",
+    "Corridor",
+    "DispatchPolicy",
+    "Formation",
+    "InvariantViolation",
+    "Lane",
+    "Mission",
+    "Missions",
+    "Neighborhood",
+    "Pilot",
+    "Position",
+    "ReferenceParticle",
+    "Simulation",
+    "SimulationConfig",
+    "Speed",
+    "Time",
+    "Velocity",
+    "activate",
+    "check_invariants",
+    "complete_arrived",
+    "complete_mission",
+    "deactivate",
+    "decision_interval",
+    "lane_of",
+    "reference_of",
+    "run",
+    "start_mission",
+]

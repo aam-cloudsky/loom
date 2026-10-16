@@ -21,11 +21,14 @@ formation and remain at the destination until their associated
 aircraft arrive.
 """
 
+from collections.abc import Sequence
+
 import numpy as np
 
+from loom.models.aircraft import Aircraft
 from loom.models.lane import Lane
-from loom.models.reference_particle import ReferenceParticle
 from loom.models.quantities import Position, Time, Velocity
+from loom.models.reference_particle import ReferenceParticle
 
 
 class LaneDynamics:
@@ -35,12 +38,18 @@ class LaneDynamics:
     def advance(
         cls,
         lane: Lane,
+        obstacles: Sequence[Aircraft],
         dt: Time,
     ) -> None:
-        """Advance the lane's formation by one simulation time step."""
+        """Advance the lane's formation by one simulation time step.
+
+        ``obstacles`` are aircraft occupying the lane without belonging to
+        its formation; their state is read, never modified.
+        """
 
         states = cls._next_particle_states(
             lane=lane,
+            obstacles=obstacles,
             dt=dt,
         )
 
@@ -57,6 +66,7 @@ class LaneDynamics:
     def _next_particle_states(
         cls,
         lane: Lane,
+        obstacles: Sequence[Aircraft],
         dt: Time,
     ) -> list[tuple[Position, Velocity]]:
         """Compute the next state of each in-transit reference particle."""
@@ -77,6 +87,7 @@ class LaneDynamics:
             leader = cls._find_leader(
                 particle=particle,
                 lane=lane,
+                obstacles=obstacles,
             )
 
             reference_speed = cls._reference_speed(
@@ -114,7 +125,8 @@ class LaneDynamics:
         cls,
         particle: ReferenceParticle,
         lane: Lane,
-    ) -> ReferenceParticle | None:
+        obstacles: Sequence[Aircraft],
+    ) -> ReferenceParticle | Aircraft | None:
         """Find the closest longitudinal leader ahead of a particle.
 
         Candidates include reference particles belonging to the
@@ -128,12 +140,12 @@ class LaneDynamics:
             lane=lane,
         )
 
-        leader: ReferenceParticle | None = None
+        leader: ReferenceParticle | Aircraft | None = None
         nearest_gap = float("inf")
 
-        candidates = (
+        candidates: tuple[ReferenceParticle | Aircraft, ...] = (
             *lane.formation.in_transit,
-            *lane.obstacles,
+            *obstacles,
         )
 
         for candidate in candidates:
@@ -163,7 +175,7 @@ class LaneDynamics:
 
     @staticmethod
     def _is_within_lane(
-        particle: ReferenceParticle,
+        particle: ReferenceParticle | Aircraft,
         lane: Lane,
     ) -> bool:
         """Check whether a particle occupies the lane's lateral region."""
@@ -244,9 +256,9 @@ class LaneDynamics:
     ) -> float:
         """Compute the planned speed at a longitudinal position."""
 
-        a_max = particle.aircraft.a_max
-        b_max = particle.aircraft.b_max
-        v_max = particle.aircraft.v_max
+        a_max = particle.a_max
+        b_max = particle.b_max
+        v_max = particle.v_max
 
         acceleration_speed = np.sqrt(
             lane.min_speed**2
@@ -276,7 +288,7 @@ class LaneDynamics:
     def _idm_acceleration(
         cls,
         particle: ReferenceParticle,
-        leader: ReferenceParticle | None,
+        leader: ReferenceParticle | Aircraft | None,
         lane: Lane,
         speed: float,
         reference_speed: float,
@@ -284,8 +296,8 @@ class LaneDynamics:
     ) -> float:
         """Compute longitudinal acceleration using the IDM."""
 
-        a_max = particle.aircraft.a_max
-        b_max = particle.aircraft.b_max
+        a_max = particle.a_max
+        b_max = particle.b_max
 
         interaction = 0.0
 
@@ -344,9 +356,9 @@ class LaneDynamics:
     ) -> float:
         """Compute the dynamic longitudinal separation required by IDM."""
 
-        a_max = particle.aircraft.a_max
-        b_max = particle.aircraft.b_max
-        t_react = particle.aircraft.t_react
+        a_max = particle.a_max
+        b_max = particle.b_max
+        t_react = particle.t_react
 
         physical_distance = (
             speed * t_react
@@ -389,7 +401,7 @@ class LaneDynamics:
             np.clip(
                 next_speed,
                 0.0,
-                particle.aircraft.v_max,
+                particle.v_max,
             )
         )
 
@@ -414,7 +426,7 @@ class LaneDynamics:
 
     @staticmethod
     def _longitudinal_position(
-        particle: ReferenceParticle,
+        particle: ReferenceParticle | Aircraft,
         lane: Lane,
     ) -> float:
         """Project particle position onto the lane longitudinal axis."""
@@ -428,7 +440,7 @@ class LaneDynamics:
 
     @staticmethod
     def _longitudinal_speed(
-        particle: ReferenceParticle,
+        particle: ReferenceParticle | Aircraft,
         lane: Lane,
     ) -> float:
         """Project particle velocity onto the lane longitudinal axis."""

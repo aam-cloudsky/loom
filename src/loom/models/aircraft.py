@@ -1,7 +1,6 @@
 
 from __future__ import annotations
 
-
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -32,3 +31,7 @@ class Aircraft:
     acceleration: Acceleration
 
     t_react: float = 0
+
+    # Held command (zero-order hold): initialized by activation, evolved by
+    # piloting at decision boundaries, read by aircraft motion.
+    command: Acceleration | None = None

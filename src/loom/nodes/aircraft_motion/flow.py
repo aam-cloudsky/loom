@@ -1,67 +1,34 @@
 """Aircraft motion flow.
 
-Two functions coordinate aircraft motion:
+Advances every given (active) aircraft by one physics step, using the
+command held on each aircraft (``aircraft.command``).
 
-1. decide computes pilot commands for aircraft associated with a lane.
-2. advance propagates aircraft motion using the latest pilot commands.
-
-The caller controls execution rates and retains pilot commands between
-decisions using a zero-order hold.
-
-Aircraft states are computed from the same snapshot and committed
-simultaneously.
-
-Reference particle dynamics are handled separately by reference_motion.
+All new states are computed from the same pre-step snapshot and committed
+together, so the result does not depend on the order of the aircraft.
+Formation and mission membership play no role here.
 """
 
-from collections.abc import Mapping
+from collections.abc import Sequence
 
-from loom.models.aircraft import Aircraft, AircraftId
-from loom.models.lane import Lane
+from loom.models.aircraft import Aircraft
 from loom.models.quantities import Acceleration, Position, Time, Velocity
 from loom.nodes.aircraft_motion.dynamics import shape_acceleration
 from loom.nodes.aircraft_motion.kinematics import integrate_motion
-from loom.nodes.aircraft_motion.neighborhood import Neighborhood
-
-Commands = dict[AircraftId, Acceleration]
-
-
-def decide(
-    lane: Lane,
-    neighborhood: Neighborhood,
-) -> Commands:
-    """Compute pilot commands for aircraft associated with a lane."""
-
-    commands: Commands = {}
-
-    for reference in lane.formation.references:
-        aircraft = reference.aircraft
-
-        commands[aircraft.id] = aircraft.pilot(
-            aircraft=aircraft,
-            reference=reference,
-            neighborhood=neighborhood,
-        )
-
-    return commands
 
 
 def advance(
-    lane: Lane,
-    pilot_commands: Mapping[AircraftId, Acceleration],
+    aircrafts: Sequence[Aircraft],
     delta_t: Time,
 ) -> None:
-    """Advance aircraft states using their latest pilot commands."""
+    """Advance aircraft states using their held commands."""
 
     updates: list[tuple[Aircraft, Position, Velocity, Acceleration]] = []
 
-    for reference in lane.formation.references:
-        aircraft = reference.aircraft
+    for aircraft in aircrafts:
+        command = aircraft.command
 
-        if aircraft.id not in pilot_commands:
-            raise KeyError(f"No pilot command for aircraft {aircraft.id!r}")
-
-        command = pilot_commands[aircraft.id]
+        if command is None:
+            raise KeyError(f"No held command for active aircraft {aircraft.id!r}")
 
         applied_acceleration = shape_acceleration(
             velocity=aircraft.velocity,

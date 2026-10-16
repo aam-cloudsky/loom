@@ -2,8 +2,8 @@
 
 The pilot tracks a moving reference particle while avoiding nearby aircraft.
 Each aircraft acts independently using its own state, reference particle, and
-the observable position and velocity of neighboring aircraft. The commanded acceleration is obtained from a normalized artificial potential
-field:
+the observable position and velocity of neighboring aircraft. The commanded
+acceleration is obtained from a normalized artificial potential field:
 
     a_cmd = a_max (f_att + sum_j f_rep,ij)
 
@@ -32,8 +32,9 @@ The dynamic obstacle formulation is inspired by Choi and Choi (2025), which
 uses the angle between relative position and relative velocity to characterize
 dynamic obstacle influence. The formulation used here additionally retains
 relative-speed magnitude and normalizes spatial and velocity quantities using
-aircraft-dependent physical scales. The pilot produces only commanded acceleration. Physical acceleration and
-jerk (jolt) constraints are handled by the actuator layer.
+aircraft-dependent physical scales. The pilot produces only commanded
+acceleration. Physical acceleration and jerk (jolt) constraints are handled by
+the actuator layer.
 
 References
 ----------
@@ -55,10 +56,10 @@ https://doi.org/10.1016/j.robot.2023.104601
 import numpy as np
 
 from loom.models.aircraft import Aircraft
-from loom.models.reference_particle import ReferenceParticle
-from loom.models.quantities import Acceleration
-from loom.nodes.aircraft_motion.neighborhood import Neighborhood
 from loom.models.pilot.base import Pilot
+from loom.models.quantities import Acceleration
+from loom.models.reference_particle import ReferenceParticle
+from loom.nodes.aircraft_motion.neighborhood import Neighborhood
 
 
 class CompliantPilot(Pilot):
@@ -67,11 +68,17 @@ class CompliantPilot(Pilot):
     def __call__(
         self,
         aircraft: Aircraft,
-        reference: ReferenceParticle,
+        reference: ReferenceParticle | None,
         # todo: better naming for neighborhood... maybe, neighborhood factory?
         neighborhood: Neighborhood,
     ) -> Acceleration:
         """Return the commanded acceleration for an aircraft."""
+        if reference is None:
+            raise ValueError(
+                f"Compliant pilot of aircraft {aircraft.id!r} has no reference: "
+                "a compliant aircraft must have a mission"
+            )
+
         safety_distance = self._safety_distance(aircraft)
         field = self._potential_field(
             safety_distance, aircraft, reference, neighborhood)
@@ -138,7 +145,12 @@ class CompliantPilot(Pilot):
 
         return - proportional_gain * position_error - derivative_gain * velocity_error
 
-    def _repulsive_field(self, safety_distance: float, aircraft: Aircraft, neighbors: list[Aircraft]) -> np.ndarray:
+    def _repulsive_field(
+        self,
+        safety_distance: float,
+        aircraft: Aircraft,
+        neighbors: list[Aircraft],
+    ) -> np.ndarray:
         """Compute the resultant repulsive field from nearby aircraft."""
 
         resultant_repulsion: np.ndarray = np.zeros_like(aircraft.position)

@@ -1,5 +1,6 @@
-from loom.models.quantities import Acceleration
 import numpy as np
+
+from loom.models.quantities import Acceleration
 
 
 class Disturbance:

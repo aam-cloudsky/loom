@@ -84,7 +84,6 @@ import numpy as np
 
 from loom.models.quantities import Acceleration, Time, Velocity
 
-
 EPSILON = 1e-10
 
 # Relative tolerance of the speed feasibility check (floating-point round-off).

@@ -1,20 +1,20 @@
 """Lane model.
 
 A lane defines a unidirectional path, its operating conditions,
-and the reference particles propagating along it.
+and the formation of reference particles propagating along it.
+A lane reserves volume; it does not own aircraft or store obstacles.
 
 Reference particles are organized into in-transit and
 at-destination collections.
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import cached_property
 
-from loom.models.formation import Formation
-from loom.models.reference_particle import ReferenceParticle
 import numpy as np
 
+from loom.models.formation import Formation
 from loom.models.quantities import Position, Speed
 
 NO_CRUISE_CAP = Speed(math.inf)
@@ -30,7 +30,6 @@ class Lane:
     min_speed: Speed
     capacity_reserved: float
     formation: Formation
-    obstacles: list[ReferenceParticle] = field(default_factory=list)
     cruise_speed: Speed = NO_CRUISE_CAP
 
     def __post_init__(self) -> None:
