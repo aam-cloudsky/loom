@@ -1,0 +1,55 @@
+"""Examples stay in sync with the public API (they are part of the gates)."""
+
+import importlib.util
+import os
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def load(path: Path, name: str) -> ModuleType:
+    sys.path.insert(0, str(path.parent))
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_x1_runs_and_reports_every_criterion() -> None:
+    run = load(EXAMPLES / "x1" / "run.py", "x1_run")
+    outcome = run.simulate(1.0 / 240.0)
+    result = outcome["result"]
+    names = [c["name"] for c in result["criteria"]]
+    assert len(names) == 7
+    assert result["reported"]["completion_time_s"] is not None
+    assert all(c["passed"] in (True, False, None) for c in result["criteria"])
+
+
+def test_x1_metrics_on_known_signals() -> None:
+    import numpy as np
+
+    metrics = load(EXAMPLES / "x1" / "metrics.py", "x1_metrics")
+    e_long = np.array([0.0, -10.0, -4.0, 2.0, 0.5, 0.0])
+    ratio, largest = metrics.overshoot_ratio(e_long)
+    assert largest == 10.0 and ratio == pytest.approx(0.2)
+    t = np.arange(0.0, 30.0, 1.0)
+    speed = np.where(t >= 5.0, 15.0, 10.0)
+    assert metrics.cruise_window(t, speed, 15.0) == (15, 30)
+
+
+def test_viewer_runs_headless() -> None:
+    pytest.importorskip("pygame")
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+    view = load(EXAMPLES / "corridor_flow" / "view.py", "corridor_flow_view")
+    viewer = sys.modules["viewer"]
+    app = viewer.Viewer(view.make_builder(4.0, 3), "test", speed=16.0)
+    app.loop(max_frames=60)
+    assert app.error is None
+    assert app.sim.decisions > 0

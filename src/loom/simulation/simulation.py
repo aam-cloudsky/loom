@@ -97,11 +97,13 @@ class Simulation:
 
         return self.physics_steps * self.config.physics_dt
 
-    def step(self) -> None:
+    def step(self, on_physics_step: "Observer | None" = None) -> None:
         """Advance one decision period of physics with held commands.
 
         This is only the physics phase of a decision interval: it does not
         complete missions or recompute commands. Use ``decision_interval``.
+        ``on_physics_step`` (observation only) is called after every
+        physics step.
         """
 
         dt = Time(self.config.physics_dt)
@@ -116,13 +118,21 @@ class Simulation:
 
             self.physics_steps += 1
 
+            if on_physics_step is not None:
+                on_physics_step(self)
+
 
 DispatchPolicy = Callable[[Simulation], None]
+"""Caller policy applied at a decision boundary (may call Scenario operations)."""
+
+Observer = Callable[[Simulation], None]
+"""Read-only callback for recording or rendering; must not change the state."""
 
 
 def decision_interval(
     simulation: Simulation,
     dispatch: DispatchPolicy | None = None,
+    on_physics_step: Observer | None = None,
 ) -> list[Mission]:
     """Run one decision interval; return the missions completed in it."""
 
@@ -145,7 +155,7 @@ def decision_interval(
     piloting.decide(active, simulation.missions, Neighborhood(active))
     simulation.decisions += 1
 
-    simulation.step()
+    simulation.step(on_physics_step)
 
     return completed
 
@@ -154,7 +164,8 @@ def run(
     simulation: Simulation,
     duration: float,
     dispatch: DispatchPolicy | None = None,
-    on_interval: Callable[[Simulation], None] | None = None,
+    on_interval: Observer | None = None,
+    on_physics_step: Observer | None = None,
 ) -> list[Mission]:
     """Run decision intervals until ``duration`` seconds of simulation time.
 
@@ -174,7 +185,7 @@ def run(
         )
 
     for _ in range(intervals):
-        completed += decision_interval(simulation, dispatch)
+        completed += decision_interval(simulation, dispatch, on_physics_step)
 
         if on_interval is not None:
             on_interval(simulation)

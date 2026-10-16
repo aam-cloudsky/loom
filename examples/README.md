@@ -1,60 +1,61 @@
 # Loom examples
 
-## `flight_dynamics_viewer`
+Every example uses **only Loom's public API** (`import loom`), exactly as an
+external experiment repository would. They will move to an experiments
+repository later.
 
-A minimal, dependency-free validator for `FlightDynamicsFlow`: runs a
-small scenario through the flow and writes one self-contained HTML file
-you can open by double-clicking, with a canvas player (play/pause, step,
-scrub) showing the aircraft move.
-
-Run it from the repository root:
+Install the example dependencies once (pygame-ce for the viewer; matplotlib
+is optional, for the X1 figures):
 
 ```bash
-uv run python examples/flight_dynamics_viewer/run_simulation.py
+uv sync --group examples
+uv pip install matplotlib   # optional, X1 figures
 ```
 
-This writes `examples/flight_dynamics_viewer/output.html` — a
-three-aircraft convoy, 8 steps, car-following holding every follower
-behind its leader with no collision. Open the file in any browser.
+## `x1/` — one aircraft follows its reference
 
-To see the collision marker fire (a deliberate, hand-arranged two-aircraft
-head-on scenario, one step):
+The first experiment of the simulation core (`docs/architecture.md` §12.1).
 
 ```bash
-uv run python examples/flight_dynamics_viewer/run_simulation.py --scenario collision
+uv run --group examples python examples/x1/run.py    # headless: metrics, report, figures
+uv run --group examples python examples/x1/view.py   # interactive viewer
 ```
 
-This writes `examples/flight_dynamics_viewer/output_collision.html`.
+`run.py` records every physics step and evaluates the criteria fixed before
+the experiment (physical limits, tracking error, cruise RMS, convergence,
+overshoot, completion). It writes `examples/x1/output/` (ignored by git):
+`x1_report.md`, `x1_metrics.json`, `x1_series.npz` and `fig_*.png`.
+A failing criterion is a result, not an error.
 
-See `examples/flight_dynamics_viewer/PLAN.md` for the architecture and
-`AGENTS.md`/`IMPLEMENTATION_STATE.md` (same directory) for how this
-example is developed and governed — a separate track from the core
-flow's own `docs/flight_dynamics_docs/`.
-
-**Note:** `examples/` is intentionally outside `pyproject.toml`'s
-`ruff` `src = [...]` and pytest `testpaths = [...]` — it is neither
-production code nor a test suite, so lint and tests never touch it.
-
-## `aircraft_motion_free_rider`
-
-Interactive sandbox for the multi-rate aircraft-motion flow
-(`loom.nodes.aircraft_motion.flow`): one 5 km lane of compliant traffic,
-physics at 240 Hz, pilot decisions at 15 Hz, rendering at about 60 FPS, plus
-one user-controlled **free rider**. The free rider is a physical aircraft that
-compliant pilots see through the `Neighborhood`, but it belongs to no
-`Formation`, has no reference particle and no pilot.
+## `corridor_flow/` — several aircraft dispatched one after another
 
 ```bash
-uv run --group examples python examples/aircraft_motion_free_rider/example.py
+uv run --group examples python examples/corridor_flow/view.py
+uv run --group examples python examples/corridor_flow/view.py --headway 8 --count 20
 ```
 
-The map is static (the view only jumps when the free rider leaves it).
-Controls: arrows/WASD fly (desired velocity; release to hover), Shift slow,
-Space hover, `[`/`]` simulation speed, mouse wheel zoom, drag to pan, C centre
-on the free rider, R interaction radii, P pause, Esc quit.
+The dispatch rule (one aircraft every `--headway` seconds) is a *consumer
+policy* written in the example; Loom only provides the mechanisms.
 
-Headless run with a scripted free rider (no pygame needed):
+## `viewer/` — the interactive frontend
 
-```bash
-uv run python examples/aircraft_motion_free_rider/example.py --headless --duration 600
-```
+A read-only pygame-ce frontend shared by the examples. It renders any
+`loom.Simulation` top-down: an overview strip of the whole corridor, a camera
+following the selected aircraft, and a side panel with execution counters
+(decisions and physics steps per simulated and per real second, frame rate,
+achieved speed), the selected aircraft's speed, acceleration, progress and
+tracking error (e_p, e_v), and 30-second strip charts.
+
+| Key | Action |
+|---|---|
+| SPACE | pause / resume |
+| RIGHT | one decision interval (while paused) |
+| UP / DOWN | speed ×2 / ÷2 (simulated seconds per real second) |
+| TAB | select the next aircraft |
+| F | follow the selected aircraft on/off |
+| mouse wheel | zoom |
+| R | restart · H help · ESC quit |
+
+A failure inside the simulation stops it and is shown on screen (never
+hidden). For headless checks: `--frames N --screenshot out.png` (with
+`SDL_VIDEODRIVER=dummy`).

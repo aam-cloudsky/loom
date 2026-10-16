@@ -27,6 +27,7 @@ from loom.simulation.scenario import (
 )
 from loom.simulation.simulation import (
     DispatchPolicy,
+    Observer,
     Simulation,
     SimulationConfig,
     decision_interval,
@@ -48,6 +49,7 @@ __all__ = [
     "Mission",
     "Missions",
     "Neighborhood",
+    "Observer",
     "Pilot",
     "Position",
     "ReferenceParticle",
