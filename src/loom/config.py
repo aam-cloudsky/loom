@@ -162,7 +162,7 @@ def _simulation(data: object, path: str) -> SimulationConfig:
         sim,
         path,
         required={"decision_dt", "physics_dt"},
-        optional={"check_invariants", "reference_update"},
+        optional={"check_invariants", "reference_update", "detect_overlaps"},
     )
     check = sim.get("check_invariants", False)
     if not isinstance(check, bool):
@@ -175,11 +175,19 @@ def _simulation(data: object, path: str) -> SimulationConfig:
             physics_dt=_number(sim["physics_dt"], f"{path}.physics_dt", positive=True),
             check_invariants=check,
             reference_update=str(sim.get("reference_update", "semi_implicit_euler")),
+            detect_overlaps=_flag(sim, "detect_overlaps", path),
         )
     except ValueError as error:
         if isinstance(error, ConfigError):
             raise
         raise ConfigError(f"{path}: {error}") from error
+
+
+def _flag(data: Mapping[str, Any], key: str, path: str) -> bool:
+    value = data.get(key, False)
+    if not isinstance(value, bool):
+        raise ConfigError(f"{path}.{key}: expected true or false")
+    return value
 
 
 def _aircraft_type(data: object, path: str) -> AircraftType:

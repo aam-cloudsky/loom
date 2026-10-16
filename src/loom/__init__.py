@@ -14,6 +14,7 @@ from loom.config import (
     build_simulation,
     make_aircraft,
 )
+from loom.metrics import TrafficRecorder
 from loom.models.aircraft import Aircraft, AircraftId
 from loom.models.corridor import Corridor
 from loom.models.formation import Formation
@@ -26,6 +27,14 @@ from loom.models.reference_particle import ReferenceParticle
 from loom.models.registry import AircraftRegistry
 from loom.nodes.aircraft_motion.neighborhood import Neighborhood
 from loom.nodes.reference_motion.lane_dynamics import InfeasibleSeparation
+from loom.simulation.admission import (
+    AdmissionRecord,
+    OriginQueue,
+    admission_headway,
+    admit,
+    entry_clear,
+    separation,
+)
 from loom.simulation.invariants import InvariantViolation, check_invariants
 from loom.simulation.obstacles import lane_obstacles, occupies
 from loom.simulation.scenario import (
@@ -38,6 +47,7 @@ from loom.simulation.scenario import (
 from loom.simulation.simulation import (
     DispatchPolicy,
     Observer,
+    Overlap,
     Simulation,
     SimulationConfig,
     decision_interval,
@@ -47,6 +57,7 @@ from loom.simulation.simulation import (
 __all__ = [
     "NO_CRUISE_CAP",
     "Acceleration",
+    "AdmissionRecord",
     "Aircraft",
     "AircraftId",
     "AircraftRegistry",
@@ -63,6 +74,8 @@ __all__ = [
     "Missions",
     "Neighborhood",
     "Observer",
+    "OriginQueue",
+    "Overlap",
     "Pilot",
     "Position",
     "ReferenceParticle",
@@ -70,9 +83,12 @@ __all__ = [
     "SimulationConfig",
     "Speed",
     "Time",
+    "TrafficRecorder",
     "Velocity",
     "WorldConfig",
     "activate",
+    "admission_headway",
+    "admit",
     "build_simulation",
     "check_invariants",
     "complete_arrived",
@@ -80,11 +96,13 @@ __all__ = [
     "config",
     "deactivate",
     "decision_interval",
+    "entry_clear",
     "lane_obstacles",
     "lane_of",
     "make_aircraft",
     "occupies",
     "reference_of",
     "run",
+    "separation",
     "start_mission",
 ]

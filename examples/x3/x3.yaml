@@ -2,7 +2,7 @@
 # aircraft inside its lane.
 #
 # `world` is read by Loom (loom.config): time stepping, aircraft types,
-# corridors and lanes. `experiment` is read by examples/x1 (the consumer):
+# corridors and lanes. `experiment` is read by examples/x3 (the consumer):
 # obstacle placement, update schemes, run length and acceptance criteria.
 
 world:

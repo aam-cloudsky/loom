@@ -19,6 +19,9 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+import numpy as np
+
+from loom.models.aircraft import Aircraft
 from loom.models.corridor import Corridor
 from loom.models.mission import Mission, Missions
 from loom.models.quantities import Time
@@ -46,6 +49,7 @@ class SimulationConfig:
     physics_dt: float = 1.0 / 240.0
     check_invariants: bool = False
     reference_update: str = SEMI_IMPLICIT_EULER
+    detect_overlaps: bool = False
 
     def __post_init__(self) -> None:
         if self.reference_update not in REFERENCE_UPDATES:
@@ -78,6 +82,16 @@ class SimulationConfig:
         return round(self.decision_dt / self.physics_dt)
 
 
+@dataclass(frozen=True)
+class Overlap:
+    """Body overlap between two active aircraft (FR-W5; detect only)."""
+
+    time: float
+    first: str
+    second: str
+    clearance: float
+
+
 @dataclass(eq=False)
 class Simulation:
     """Active entities and the clock of one simulation run.
@@ -93,6 +107,7 @@ class Simulation:
     missions: Missions = field(default_factory=dict)
     physics_steps: int = 0
     decisions: int = 0
+    overlaps: list[Overlap] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
@@ -127,6 +142,9 @@ class Simulation:
             active = self.registry.active()
             aircraft_motion.advance(active, dt)
 
+            if self.config.detect_overlaps:
+                self._record_overlaps(active, (self.physics_steps + 1) * dt)
+
             # Sequential coupling: references see aircraft at t + h, and the
             # obstacles of each lane are derived from that state (FR-S5).
             for lane in lanes:
@@ -139,6 +157,28 @@ class Simulation:
 
             if on_physics_step is not None:
                 on_physics_step(self)
+
+    def _record_overlaps(self, active: list[Aircraft], time: float) -> None:
+        """Record every pair of active aircraft whose bodies overlap.
+
+        The response is *detect only* (open decision FR-W5): the simulation
+        continues and the events are kept in ``overlaps``.
+        """
+
+        if len(active) < 2:
+            return
+        neighborhood = Neighborhood(active)
+        for aircraft in active:
+            for other in neighborhood.nearby(0.0, aircraft):
+                if other.id > aircraft.id:
+                    clearance = (
+                        float(np.linalg.norm(aircraft.position - other.position))
+                        - aircraft.radius
+                        - other.radius
+                    )
+                    self.overlaps.append(
+                        Overlap(time, aircraft.id, other.id, clearance)
+                    )
 
 
 DispatchPolicy = Callable[[Simulation], None]

@@ -1,7 +1,7 @@
 # X2: two compliant aircraft keep separation along one corridor.
 #
 # `world` is read by Loom (loom.config): time stepping, aircraft types,
-# corridors and lanes. `experiment` is read by examples/x1 (the consumer):
+# corridors and lanes. `experiment` is read by examples/x2 (the consumer):
 # cases, run length and acceptance criteria.
 
 world:

@@ -416,6 +416,15 @@ class Viewer:
             ("missions", f"{len(sim.missions)}"),
             ("completed", f"{self.completed}"),
         ]
+        queue = getattr(self.dispatch, "queue", None)
+        if isinstance(queue, loom.OriginQueue):
+            delays = [record.depart_delay for record in queue.admitted]
+            lines += [
+                ("queued at origin", f"{len(queue)}"),
+                ("mean depart delay", f"{np.mean(delays) if delays else 0.0:7.2f} s"),
+            ]
+        if sim.overlaps:
+            lines.append(("body overlaps (steps)", f"{len(sim.overlaps)}"))
         aircraft = self.selected_aircraft()
         if aircraft is not None:
             corridor = sim.corridors[0]
