@@ -83,3 +83,33 @@ def test_formation_remove_and_contains_use_identity() -> None:
     assert formation.contains(first)
     with pytest.raises(ValueError):
         formation.remove(second)
+
+
+def test_corridor_rejects_lanes_off_its_axis() -> None:
+    with pytest.raises(ValueError):
+        Corridor(
+            origin=Position(vec(0.0)),
+            destination=Position(vec(1000.0)),
+            lanes=[lane(500.0)],
+        )
+    offset = lane(1000.0)
+    offset.origin = Position(vec(0.0, 10.0))
+    offset.destiny = Position(vec(1000.0, 10.0))
+    parallel = Corridor(
+        origin=Position(vec(0.0)), destination=Position(vec(1000.0)), lanes=[offset]
+    )
+    assert parallel.lanes == [offset]
+
+
+def test_registry_order_is_lexicographic_for_multi_digit_ids() -> None:
+    registry = AircraftRegistry()
+    for name in ("a2", "a10", "a1"):
+        registry.aircraft[name] = aircraft(name)
+        registry.active_ids.add(name)
+    assert [a.id for a in registry.active()] == ["a1", "a10", "a2"]
+
+
+def test_mutable_domain_objects_compare_by_identity() -> None:
+    assert Formation() != Formation()
+    assert lane() != lane()
+    assert AircraftRegistry() != AircraftRegistry()

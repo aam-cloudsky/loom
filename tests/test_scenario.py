@@ -107,10 +107,76 @@ def test_invariant_violations_are_detected(breakage: str) -> None:
         sim.registry.active_ids.add("ghost")
     with pytest.raises(InvariantViolation):
         check_invariants(sim.registry, sim.missions, sim.corridors)
-    assert mission.reference is not None
+    assert sim.corridors[0].lanes[0].formation.contains(mission.reference)
 
 
 def reference_count(sim: Simulation) -> int:
     return sum(
         len(lane.formation.references) for c in sim.corridors for lane in c.lanes
     )
+
+
+def test_deactivated_aircraft_cannot_be_reactivated() -> None:
+    sim = simulation()
+    plane = aircraft("a")
+    start_mission(sim.registry, sim.missions, plane, sim.corridors[0])
+    complete_mission(sim.registry, sim.missions, plane)
+    with pytest.raises(ValueError, match="already registered"):
+        start_mission(sim.registry, sim.missions, plane, sim.corridors[0])
+
+
+def test_activate_is_atomic_on_invalid_input() -> None:
+    sim = simulation()
+    plane = aircraft("a", vec(7.0))
+    with pytest.raises(ValueError):
+        activate(
+            sim.registry, plane, Position(vec(1.0)), Velocity(np.array([1.0, 2.0]))
+        )
+    with pytest.raises(ValueError):
+        activate(sim.registry, plane, Position(vec(np.nan)), Velocity(vec(0.0)))
+    assert np.array_equal(plane.position, vec(7.0))
+    assert "a" not in sim.registry.aircraft
+
+
+@pytest.mark.parametrize(
+    ("progress", "speed"), [(-10.0, 5.0), (2000.0, 5.0), (10.0, -1.0)]
+)
+def test_start_mission_rejects_invalid_initial_state(
+    progress: float, speed: float
+) -> None:
+    sim = simulation()
+    with pytest.raises(ValueError):
+        start_mission(
+            sim.registry, sim.missions, aircraft("a"), sim.corridors[0], progress, speed
+        )
+    assert sim.missions == {} and sim.registry.aircraft == {}
+
+
+def test_complete_mission_requires_the_same_aircraft_object() -> None:
+    sim = simulation()
+    start_mission(sim.registry, sim.missions, aircraft("a"), sim.corridors[0])
+    with pytest.raises(ValueError):
+        complete_mission(sim.registry, sim.missions, aircraft("a"))
+
+
+def test_invariants_catch_a_reference_held_twice() -> None:
+    sim = simulation()
+    mission = start_mission(sim.registry, sim.missions, aircraft("a"), sim.corridors[0])
+    sim.corridors[0].lanes[0].formation.at_destination.append(mission.reference)
+    with pytest.raises(InvariantViolation):
+        check_invariants(sim.registry, sim.missions, sim.corridors)
+
+
+def test_invariants_catch_a_corridor_outside_the_simulation() -> None:
+    sim = simulation()
+    other = simulation()
+    start_mission(sim.registry, sim.missions, aircraft("a"), other.corridors[0])
+    with pytest.raises(InvariantViolation):
+        check_invariants(sim.registry, sim.missions, sim.corridors)
+
+
+def test_invariants_catch_a_mismatched_registry_key() -> None:
+    sim = simulation()
+    sim.registry.aircraft["b"] = aircraft("a")
+    with pytest.raises(InvariantViolation):
+        check_invariants(sim.registry, sim.missions, sim.corridors)

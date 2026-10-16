@@ -28,7 +28,9 @@ def advance(
         command = aircraft.command
 
         if command is None:
-            raise KeyError(f"No held command for active aircraft {aircraft.id!r}")
+            raise RuntimeError(
+                f"No held command for active aircraft {aircraft.id!r}"
+            )
 
         applied_acceleration = shape_acceleration(
             velocity=aircraft.velocity,

@@ -29,21 +29,35 @@ def activate(
 ) -> None:
     """Register (if needed) and activate an aircraft, initializing its state.
 
-    The acceleration and the held command are initialized to zero.
+    The acceleration and the held command are initialized to zero. The
+    operation is atomic: inputs are validated before anything is changed.
+
+    An aircraft that was deactivated stays registered for metrics and cannot
+    be activated again (re-using aircraft, a pool, is deferred).
     """
 
-    registered = registry.aircraft.get(aircraft.id)
+    if aircraft.id in registry.aircraft:
+        if registry.aircraft[aircraft.id] is not aircraft:
+            raise ValueError(f"Another aircraft is registered with id {aircraft.id!r}")
 
-    if registered is not None and registered is not aircraft:
-        raise ValueError(f"Another aircraft is registered with id {aircraft.id!r}")
+        raise ValueError(
+            f"Aircraft {aircraft.id!r} is already registered "
+            "(active, or kept for metrics after deactivation)"
+        )
 
-    if aircraft.id in registry.active_ids:
-        raise ValueError(f"Aircraft {aircraft.id!r} is already active")
+    new_position = np.array(position, dtype=float)
+    new_velocity = np.array(velocity, dtype=float)
 
-    aircraft.position = Position(np.array(position, dtype=float))
-    aircraft.velocity = Velocity(np.array(velocity, dtype=float))
-    aircraft.acceleration = Acceleration(np.zeros_like(aircraft.position))
-    aircraft.command = Acceleration(np.zeros_like(aircraft.position))
+    if new_position.ndim != 1 or new_position.shape != new_velocity.shape:
+        raise ValueError("Position and velocity must be vectors of the same shape")
+
+    if not (np.all(np.isfinite(new_position)) and np.all(np.isfinite(new_velocity))):
+        raise ValueError("Position and velocity must be finite")
+
+    aircraft.position = Position(new_position)
+    aircraft.velocity = Velocity(new_velocity)
+    aircraft.acceleration = Acceleration(np.zeros_like(new_position))
+    aircraft.command = Acceleration(np.zeros_like(new_position))
 
     registry.aircraft[aircraft.id] = aircraft
     registry.active_ids.add(aircraft.id)
@@ -82,12 +96,23 @@ def start_mission(
     origin, moving along the lane at ``speed``. The defaults (0, 0) start
     at the corridor origin, at rest. The reference copies the aircraft's
     kinematic limits as constants (decision D1).
+
+    ``progress`` and ``speed`` allow starting from a defined along-lane state
+    (for example an analytical steady state, FR-S4). They must satisfy
+    0 <= progress < lane length and speed >= 0; starting at rest requires a
+    lane with min_speed > 0 (the IDM planned speed is zero otherwise).
     """
 
     if aircraft.id in missions:
         raise ValueError(f"Aircraft {aircraft.id!r} already has a mission")
 
     lane = corridor.lanes[0]
+
+    if not 0.0 <= progress < lane.length:
+        raise ValueError(f"progress must satisfy 0 <= progress < {lane.length}")
+
+    if speed < 0.0 or (speed == 0.0 and lane.min_speed <= 0.0):
+        raise ValueError("speed must be >= 0, and > 0 when the lane has min_speed <= 0")
 
     position = Position(lane.origin + lane.direction * progress)
     velocity = Velocity(lane.direction * speed)
@@ -120,7 +145,7 @@ def complete_mission(
 
     mission = missions.get(aircraft.id)
 
-    if mission is None:
+    if mission is None or mission.aircraft is not aircraft:
         raise ValueError(f"Aircraft {aircraft.id!r} has no mission")
 
     lane_of(mission).formation.remove(mission.reference)

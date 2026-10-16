@@ -20,7 +20,7 @@ from loom.models.quantities import Position, Speed
 NO_CRUISE_CAP = Speed(math.inf)
 
 
-@dataclass
+@dataclass(eq=False)
 class Lane:
     """Unidirectional path and operating conditions for a formation."""
 

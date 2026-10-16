@@ -42,6 +42,9 @@ class SimulationConfig:
     check_invariants: bool = False
 
     def __post_init__(self) -> None:
+        if not (math.isfinite(self.physics_dt) and math.isfinite(self.decision_dt)):
+            raise ValueError("decision_dt and physics_dt must be finite")
+
         if self.physics_dt <= 0.0 or self.decision_dt <= 0.0:
             raise ValueError("decision_dt and physics_dt must be positive")
 
@@ -63,9 +66,14 @@ class SimulationConfig:
         return round(self.decision_dt / self.physics_dt)
 
 
-@dataclass
+@dataclass(eq=False)
 class Simulation:
-    """Active entities and the clock of one simulation run."""
+    """Active entities and the clock of one simulation run.
+
+    Corridors and lanes must be distinct objects (each lane is advanced
+    exactly once per physics step). Advance the run only through
+    ``decision_interval`` or ``run``; ``step`` is the physics phase alone.
+    """
 
     corridors: list[Corridor]
     config: SimulationConfig = field(default_factory=SimulationConfig)
@@ -74,6 +82,15 @@ class Simulation:
     physics_steps: int = 0
     decisions: int = 0
 
+    def __post_init__(self) -> None:
+        lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
+
+        if len({id(corridor) for corridor in self.corridors}) != len(self.corridors):
+            raise ValueError("A corridor is listed more than once")
+
+        if len({id(lane) for lane in lanes}) != len(lanes):
+            raise ValueError("A lane belongs to more than one corridor entry")
+
     @property
     def time(self) -> float:
         """Return the simulation time in seconds (independent of wall clock)."""
@@ -81,7 +98,11 @@ class Simulation:
         return self.physics_steps * self.config.physics_dt
 
     def step(self) -> None:
-        """Advance one decision period of physics with held commands."""
+        """Advance one decision period of physics with held commands.
+
+        This is only the physics phase of a decision interval: it does not
+        complete missions or recompute commands. Use ``decision_interval``.
+        """
 
         dt = Time(self.config.physics_dt)
 
@@ -110,6 +131,13 @@ def decision_interval(
     if dispatch is not None:
         dispatch(simulation)
 
+    for mission in simulation.missions.values():
+        if not any(corridor is mission.corridor for corridor in simulation.corridors):
+            raise ValueError(
+                f"Mission of aircraft {mission.aircraft.id!r} uses a corridor "
+                "that is not part of this simulation"
+            )
+
     if simulation.config.check_invariants:
         check_invariants(simulation.registry, simulation.missions, simulation.corridors)
 
@@ -128,10 +156,22 @@ def run(
     dispatch: DispatchPolicy | None = None,
     on_interval: Callable[[Simulation], None] | None = None,
 ) -> list[Mission]:
-    """Run decision intervals until ``duration`` seconds of simulation time."""
+    """Run decision intervals until ``duration`` seconds of simulation time.
+
+    ``dispatch`` is the caller's policy, applied at each decision boundary
+    (after completions, before decisions). ``on_interval`` is for
+    observation only (recording, rendering): it must not call Scenario
+    operations, because it runs after the physics phase.
+    """
 
     completed: list[Mission] = []
-    intervals = round(duration / simulation.config.decision_dt)
+    ratio = duration / simulation.config.decision_dt
+    intervals = round(ratio)
+
+    if duration < 0.0 or not math.isclose(ratio, intervals, rel_tol=RATIO_TOLERANCE):
+        raise ValueError(
+            f"duration must be a non-negative multiple of decision_dt; got {duration!r}"
+        )
 
     for _ in range(intervals):
         completed += decision_interval(simulation, dispatch)
@@ -140,4 +180,3 @@ def run(
             on_interval(simulation)
 
     return completed
-

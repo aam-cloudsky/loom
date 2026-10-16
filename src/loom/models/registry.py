@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from loom.models.aircraft import Aircraft, AircraftId
 
 
-@dataclass
+@dataclass(eq=False)
 class AircraftRegistry:
     """Registered aircraft and the ids of the active ones."""
 
@@ -18,7 +18,11 @@ class AircraftRegistry:
     active_ids: set[AircraftId] = field(default_factory=set)
 
     def active(self) -> list[Aircraft]:
-        """Return the active aircraft in a stable order (by id)."""
+        """Return the active aircraft in a stable order.
+
+        The order is the lexicographic order of the ids (for example
+        ``a1 < a10 < a2``): deterministic, not natural.
+        """
 
         return [self.aircraft[aircraft_id] for aircraft_id in sorted(self.active_ids)]
 

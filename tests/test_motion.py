@@ -86,7 +86,7 @@ def test_compliant_pilot_without_reference_is_an_error() -> None:
 
 
 def test_missing_held_command_is_an_error() -> None:
-    with pytest.raises(KeyError):
+    with pytest.raises(RuntimeError, match="No held command"):
         aircraft_motion.advance([aircraft("a")], DT)
 
 

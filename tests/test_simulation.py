@@ -75,26 +75,58 @@ def test_mission_completes_when_the_aircraft_passes_the_end() -> None:
     assert sim.corridors[0].progress(plane.position) >= 300.0
 
 
-def test_dispatch_policy_runs_at_the_decision_boundary() -> None:
+def test_dispatch_happens_after_completion_and_before_decisions() -> None:
     sim = simulation()
-    planes = iter([aircraft(f"a{i}") for i in range(3)])
+    pilots: list[CountingPilot] = []
+    calls_at_dispatch: list[int] = []
 
     def every_ten_seconds(s: Simulation) -> None:
-        if s.decisions % 150 == 0:
-            plane = next(planes, None)
-            if plane is not None:
-                start_mission(s.registry, s.missions, plane, s.corridors[0])
+        if s.decisions % 150 == 0 and len(pilots) < 3:
+            pilot = CountingPilot()
+            pilots.append(pilot)
+            plane = aircraft(f"a{len(pilots) - 1}", pilot=pilot)
+            start_mission(s.registry, s.missions, plane, s.corridors[0])
+            calls_at_dispatch.append(s.decisions)
 
     run(sim, duration=40.0, dispatch=every_ten_seconds)
     assert sorted(sim.missions) == ["a0", "a1", "a2"]
+    # Each dispatched pilot decides in the very interval it was dispatched.
+    for pilot, decided_at in zip(pilots, calls_at_dispatch, strict=True):
+        assert pilot.calls == sim.decisions - decided_at
 
 
-def trajectories() -> np.ndarray:
+def test_run_rejects_durations_that_are_not_whole_intervals() -> None:
+    with pytest.raises(ValueError):
+        run(simulation(), duration=0.03)
+    with pytest.raises(ValueError):
+        run(simulation(), duration=-1.0)
+
+
+def test_simulation_rejects_duplicated_corridors_and_lanes() -> None:
+    c = simulation().corridors[0]
+    with pytest.raises(ValueError):
+        Simulation(corridors=[c, c])
+
+
+def test_mission_on_a_foreign_corridor_is_an_error() -> None:
+    sim = Simulation(corridors=simulation().corridors)  # invariant checks off
+    foreign = simulation().corridors[0]
+    start_mission(sim.registry, sim.missions, aircraft("a"), foreign)
+    with pytest.raises(ValueError, match="not part of this simulation"):
+        decision_interval(sim)
+
+
+def trajectories(order: list[int]) -> np.ndarray:
     sim = simulation()
     planes = [aircraft(f"a{i}") for i in range(4)]
-    for i, plane in enumerate(planes):
+    for i in order:  # insertion order must not matter
         start_mission(
-            sim.registry, sim.missions, plane, sim.corridors[0], 300.0 - 70 * i, 12.0
+            sim.registry,
+            sim.missions,
+            planes[i],
+            sim.corridors[0],
+            300.0 - 70 * i,
+            12.0,
         )
     rows = []
     for _ in range(300):
@@ -105,8 +137,12 @@ def trajectories() -> np.ndarray:
     return np.asarray(rows)
 
 
-def test_runs_are_deterministic() -> None:
-    assert np.array_equal(trajectories(), trajectories())
+def test_runs_are_deterministic_and_insertion_order_independent() -> None:
+    reference = trajectories([0, 1, 2, 3])
+    assert np.array_equal(reference, trajectories([0, 1, 2, 3]))
+    # References enter the formation in a different order; aircraft are
+    # still iterated by id, so the physics must be identical.
+    assert np.array_equal(reference, trajectories([3, 1, 0, 2]))
 
 
 def test_invariants_hold_over_a_long_run_with_arrivals() -> None:
@@ -123,39 +159,39 @@ def test_invariants_hold_over_a_long_run_with_arrivals() -> None:
     assert len(completed) >= 4
 
 
+def runtime_imports(path: Path) -> list[str]:
+    """Return modules imported at runtime (outside ``if TYPE_CHECKING:``)."""
+
+    tree = ast.parse(path.read_text())
+    typing_only: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and getattr(node.test, "id", "") == "TYPE_CHECKING":
+            typing_only.update(id(child) for child in ast.walk(node))
+    modules: list[str] = []
+    for node in ast.walk(tree):
+        if id(node) in typing_only:
+            continue
+        if isinstance(node, ast.ImportFrom) and node.module:
+            modules.append(node.module)
+        elif isinstance(node, ast.Import):
+            modules.extend(alias.name for alias in node.names)
+    return modules
+
+
 def test_models_never_import_nodes_or_simulation_at_runtime() -> None:
+    allowed = {"loom.nodes.aircraft_motion.neighborhood"}  # V2: pilots only
     for path in (SRC / "models").rglob("*.py"):
-        if path.parent.name == "pilot":
-            continue  # V2: pilots use Neighborhood (documented exception)
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.If)
-                and getattr(node.test, "id", "") == "TYPE_CHECKING"
-            ):
-                for child in ast.walk(node):
-                    child._typing_only = True  # type: ignore[attr-defined]
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and not getattr(
-                node, "_typing_only", False
-            ):
-                module = node.module or ""
-                assert not module.startswith(("loom.nodes", "loom.simulation")), (
-                    path,
-                    module,
-                )
+        for module in runtime_imports(path):
+            if not module.startswith(("loom.nodes", "loom.simulation")):
+                continue
+            assert path.parent.name == "pilot" and module in allowed, (path, module)
 
 
-def test_nodes_do_not_import_each_other() -> None:
+def test_nodes_do_not_import_each_other_or_the_simulation() -> None:
     allowed = {("piloting", "loom.nodes.aircraft_motion.neighborhood")}
     for package in ("aircraft_motion", "reference_motion", "piloting"):
         for path in (SRC / "nodes" / package).rglob("*.py"):
-            for node in ast.walk(ast.parse(path.read_text())):
-                if (
-                    isinstance(node, ast.ImportFrom)
-                    and node.module
-                    and node.module.startswith("loom.nodes.")
-                ):
-                    other = node.module.split(".")[2]
-                    if other != package:
-                        assert (package, node.module) in allowed, (path, node.module)
+            for module in runtime_imports(path):
+                assert not module.startswith("loom.simulation"), (path, module)
+                if module.startswith("loom.nodes.") and module.split(".")[2] != package:
+                    assert (package, module) in allowed, (path, module)

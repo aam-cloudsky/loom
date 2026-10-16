@@ -18,21 +18,39 @@ def check_invariants(
 ) -> None:
     """Raise ``InvariantViolation`` if any invariant does not hold.
 
-    1. Every active aircraft is registered.
-    2. Every mission's aircraft is active (active aircraft without a
-       mission are allowed: non-cooperative).
-    3. Every mission's reference belongs to exactly one lane of the
-       mission's corridor.
+    1. Every registry key is the id of its aircraft; every active id is
+       registered; every active aircraft has a held command.
+    2. Every mission's aircraft is registered and active (active aircraft
+       without a mission are allowed: non-cooperative).
+    3. Every mission's corridor is simulated, and its reference appears
+       exactly once across all formations of all simulated corridors, in a
+       lane of the mission's corridor.
     4. At most one mission per aircraft and per reference; missions are
        keyed by their aircraft id.
-    5. Every reference held by a lane formation belongs to a mission.
+    5. Every reference held by a formation belongs to a mission.
     """
+
+    for key, aircraft in registry.aircraft.items():
+        if aircraft.id != key:
+            raise InvariantViolation(
+                f"Registry key {key!r} holds aircraft {aircraft.id!r}"
+            )
 
     for aircraft_id in registry.active_ids:
         if aircraft_id not in registry.aircraft:
             raise InvariantViolation(f"Active id {aircraft_id!r} is not registered")
 
-    seen_references: list[object] = []
+        if registry.aircraft[aircraft_id].command is None:
+            raise InvariantViolation(f"Active aircraft {aircraft_id!r} has no command")
+
+    holders: list[tuple[object, Corridor]] = [
+        (reference, corridor)
+        for corridor in corridors
+        for lane in corridor.lanes
+        for reference in lane.formation.references
+    ]
+
+    owned: list[object] = []
 
     for aircraft_id, mission in missions.items():
         if mission.aircraft.id != aircraft_id:
@@ -46,24 +64,28 @@ def check_invariants(
         if aircraft_id not in registry.active_ids:
             raise InvariantViolation(f"Mission aircraft {aircraft_id!r} is not active")
 
-        holders = [
-            lane
-            for lane in mission.corridor.lanes
-            if lane.formation.contains(mission.reference)
-        ]
-
-        if len(holders) != 1:
+        if not any(corridor is mission.corridor for corridor in corridors):
             raise InvariantViolation(
-                f"Reference of {aircraft_id!r} is in {len(holders)} corridor lanes"
+                f"Corridor of mission {aircraft_id!r} is not simulated"
             )
 
-        if any(reference is mission.reference for reference in seen_references):
+        places = [
+            corridor
+            for reference, corridor in holders
+            if reference is mission.reference
+        ]
+
+        if len(places) != 1 or places[0] is not mission.corridor:
+            raise InvariantViolation(
+                f"Reference of {aircraft_id!r} appears {len(places)} times in "
+                "formations, or outside its corridor"
+            )
+
+        if any(reference is mission.reference for reference in owned):
             raise InvariantViolation(f"Reference of {aircraft_id!r} is shared")
 
-        seen_references.append(mission.reference)
+        owned.append(mission.reference)
 
-    for corridor in corridors:
-        for lane in corridor.lanes:
-            for reference in lane.formation.references:
-                if not any(reference is owned for owned in seen_references):
-                    raise InvariantViolation("A lane holds a reference without mission")
+    for reference, _ in holders:
+        if not any(reference is mine for mine in owned):
+            raise InvariantViolation("A formation holds a reference without a mission")

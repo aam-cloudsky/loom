@@ -17,6 +17,8 @@ import numpy as np
 from loom.models.lane import Lane
 from loom.models.quantities import Position
 
+GEOMETRY_TOLERANCE = 1e-9
+
 
 @dataclass(eq=False)
 class Corridor:
@@ -32,6 +34,19 @@ class Corridor:
 
         if not self.lanes:
             raise ValueError("A corridor must have at least one lane")
+
+        for lane in self.lanes:
+            aligned = (
+                np.allclose(lane.direction, self.direction, atol=GEOMETRY_TOLERANCE)
+                and abs(lane.length - self.length) <= GEOMETRY_TOLERANCE
+                and abs(self.progress(lane.origin)) <= GEOMETRY_TOLERANCE
+            )
+
+            if not aligned:
+                raise ValueError(
+                    "Every lane must run along the corridor axis, from the "
+                    "corridor origin to its destination (lateral offset allowed)"
+                )
 
     @cached_property
     def length(self) -> float:

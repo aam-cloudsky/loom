@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from loom.models.reference_particle import ReferenceParticle
 
 
-@dataclass
+@dataclass(eq=False)
 class Formation:
     """Reference particles organized by a lane.
 
@@ -19,6 +19,7 @@ class Formation:
 
     @property
     def references(self) -> list[ReferenceParticle]:
+        """Return all references: in transit first, then at destination."""
         return self.in_transit + self.at_destination
 
     def contains(self, reference: ReferenceParticle) -> bool:

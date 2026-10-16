@@ -1,3 +1,4 @@
+"""Aircraft model: a reduced-order point-mass aircraft and its pilot."""
 
 from __future__ import annotations
 
@@ -14,6 +15,13 @@ AircraftId = str
 
 @dataclass(eq=False)
 class Aircraft:
+    """Physical aircraft: identity, limits, pilot, state and held command.
+
+    The state (position, velocity, acceleration) is initialized by
+    ``activate`` and evolved only by aircraft motion. The held command is
+    initialized by ``activate`` and evolved only by piloting.
+    """
+
     id: AircraftId
     pilot: Pilot
     # Physical properties
@@ -30,7 +38,7 @@ class Aircraft:
     velocity: Velocity
     acceleration: Acceleration
 
-    t_react: float = 0
+    t_react: float = 0.0
 
     # Held command (zero-order hold): initialized by activation, evolved by
     # piloting at decision boundaries, read by aircraft motion.
