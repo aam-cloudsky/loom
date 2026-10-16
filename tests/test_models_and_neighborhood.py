@@ -6,7 +6,7 @@ import pytest
 from helpers import aircraft, formation_of, lane, vec
 from loom.models.lane import Lane
 from loom.models.quantities import Position, Speed
-from loom.nodes.aircraft_motion.formation_dynamics import FormationDynamics
+from loom.nodes.reference_motion.lane_dynamics import FormationDynamics
 from loom.nodes.aircraft_motion.neighborhood import Neighborhood
 
 

@@ -9,7 +9,7 @@ from loom.models.quantities import Acceleration, Time
 from loom.models.reference_particle import ReferenceParticle
 from loom.nodes.aircraft_motion.flow import Commands, advance, decide
 from loom.nodes.aircraft_motion.neighborhood import Neighborhood
-from loom.nodes.aircraft_motion.pilot.compliant import CompliantPilot
+from loom.models.pilot.compliant import CompliantPilot
 
 DT = Time(1.0 / 240.0)
 
@@ -45,7 +45,8 @@ def test_decide_does_not_move_anything() -> None:
     planes = convoy()
     formation_lanes = [(formation_of(planes), lane())]
     before = snapshot(planes)
-    commands = decide(planes, formation_lanes, {a.id: CompliantPilot() for a in planes})
+    commands = decide(planes, formation_lanes, {
+                      a.id: CompliantPilot() for a in planes})
     assert set(commands) == {a.id for a in planes}
     for (p, v), a in zip(before, planes, strict=True):
         assert np.array_equal(p, a.position) and np.array_equal(v, a.velocity)
@@ -103,7 +104,8 @@ def test_motion_is_independent_of_aircraft_list_order() -> None:
             if k % 16 == 0:
                 commands = decide(everyone, formation_lanes, pilots)
             advance(everyone, formation_lanes, commands, {}, DT)
-        results.append({a.id: (a.position.copy(), a.velocity.copy()) for a in planes})
+        results.append({a.id: (a.position.copy(), a.velocity.copy())
+                       for a in planes})
     for other in results[1:]:
         for key, (p, v) in results[0].items():
             assert np.array_equal(p, other[key][0])
@@ -116,7 +118,8 @@ def test_free_rider_is_seen_by_compliant_pilots() -> None:
         rider = aircraft("free_rider", vec(1020.0, 1.0))
         everyone = [plane, rider] if with_free_rider else [plane]
         commands = decide(
-            everyone, [(formation_of([plane]), lane())], {"a0": CompliantPilot()}
+            everyone, [(formation_of([plane]), lane())], {
+                "a0": CompliantPilot()}
         )
         assert "free_rider" not in commands
         return np.asarray(commands["a0"])
@@ -129,7 +132,8 @@ def test_free_rider_moves_with_the_same_physics_outside_the_formation() -> None:
     plane = aircraft("a0", vec(1000.0), vec(15.0))
     rider = aircraft("free_rider", vec(900.0, 60.0))
     formation_lanes = [(formation_of([plane]), lane())]
-    commands = decide([plane, rider], formation_lanes, {"a0": CompliantPilot()})
+    commands = decide([plane, rider], formation_lanes,
+                      {"a0": CompliantPilot()})
     for _ in range(240):
         advance(
             [plane, rider],
@@ -152,9 +156,11 @@ def test_missing_pilot_command_is_an_error() -> None:
 def test_external_command_for_formation_aircraft_is_rejected() -> None:
     planes = convoy()
     formation_lanes = [(formation_of(planes), lane())]
-    commands = decide(planes, formation_lanes, {a.id: CompliantPilot() for a in planes})
+    commands = decide(planes, formation_lanes, {
+                      a.id: CompliantPilot() for a in planes})
     with pytest.raises(ValueError, match="both a formation reference"):
-        advance(planes, formation_lanes, commands, {"a0": Acceleration(vec(1.0))}, DT)
+        advance(planes, formation_lanes, commands,
+                {"a0": Acceleration(vec(1.0))}, DT)
 
 
 def test_example_sandbox_keeps_rates_and_invariants_for_60_s() -> None:
@@ -165,4 +171,5 @@ def test_example_sandbox_keeps_rates_and_invariants_for_60_s() -> None:
     assert sandbox.physics_executions / sandbox.pilot_executions == pytest.approx(
         16.0, abs=1.0 / sandbox.pilot_executions
     )
-    assert sandbox.free_rider not in [r.aircraft for r in sandbox.formation.references]
+    assert sandbox.free_rider not in [
+        r.aircraft for r in sandbox.formation.references]

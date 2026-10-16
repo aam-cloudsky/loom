@@ -1,17 +1,18 @@
-"""Lane infrastructure model.
+"""Lane model.
 
-A lane defines a unidirectional path through which a reference formation
-may be propagated. It specifies the path geometry and the operating
-conditions imposed on the formation.
+A lane defines a unidirectional path, its operating conditions,
+and the reference particles propagating along it.
 
-The lane itself does not contain aircraft or reference particles. Formation
-state and formation dynamics are modeled separately.
+Reference particles are organized into in-transit and
+at-destination collections.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 
+from loom.models.formation import Formation
+from loom.models.reference_particle import ReferenceParticle
 import numpy as np
 
 from loom.models.quantities import Position, Speed
@@ -28,8 +29,9 @@ class Lane:
     width: float
     min_speed: Speed
     capacity_reserved: float
+    formation: Formation
+    obstacles: list[ReferenceParticle] = field(default_factory=list)
     cruise_speed: Speed = NO_CRUISE_CAP
-    """Operational cap on the reference speed (no cap by default)."""
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.capacity_reserved < 1.0:

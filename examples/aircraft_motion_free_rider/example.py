@@ -46,8 +46,8 @@ from loom.models.lane import Lane
 from loom.models.quantities import Acceleration, Position, Speed, Time, Velocity
 from loom.models.reference_particle import ReferenceParticle
 from loom.nodes.aircraft_motion.flow import Commands, advance, decide
-from loom.nodes.aircraft_motion.pilot.base import Pilot
-from loom.nodes.aircraft_motion.pilot.compliant import CompliantPilot
+from loom.models.pilot.base import Pilot
+from loom.models.pilot.compliant import CompliantPilot
 
 PHYSICS_HZ = 240.0
 PILOT_HZ = 15.0
@@ -194,7 +194,8 @@ class Sandbox:
             velocity=Velocity(_vec(speed)),
             aircraft=aircraft,
         )
-        self.formation.in_transit.append(reference)  # caller keeps front-to-rear order
+        # caller keeps front-to-rear order
+        self.formation.in_transit.append(reference)
         self.aircrafts.append(aircraft)
         self.pilots[aircraft.id] = CompliantPilot()
 
@@ -204,7 +205,8 @@ class Sandbox:
             math.sqrt(sc.min_speed**2 + 2.0 * sc.a_max * x),
             sc.v_max,
             sc.cruise_speed,
-            math.sqrt(sc.min_speed**2 + 2.0 * sc.b_max * max(0.0, sc.lane_length - x)),
+            math.sqrt(sc.min_speed**2 + 2.0 * sc.b_max *
+                      max(0.0, sc.lane_length - x)),
         )
 
     def _seed_traffic(self) -> None:
@@ -213,7 +215,8 @@ class Sandbox:
         sc = self.scenario
         x = sc.lane_length - sc.spacing
         while x > sc.spacing:
-            self._add_compliant(x, min(self.equilibrium_speed, self._planned_speed(x)))
+            self._add_compliant(
+                x, min(self.equilibrium_speed, self._planned_speed(x)))
             x -= sc.spacing
 
     def _admission_gap(self) -> float:
@@ -231,7 +234,8 @@ class Sandbox:
             if a is not self.free_rider and a.position[0] >= sc.lane_length
         ]
         for aircraft in arrived:
-            self.aircrafts[:] = [a for a in self.aircrafts if a is not aircraft]
+            self.aircrafts[:] = [
+                a for a in self.aircrafts if a is not aircraft]
             self.formation.in_transit[:] = [
                 r for r in self.formation.in_transit if r.aircraft is not aircraft
             ]
@@ -263,7 +267,8 @@ class Sandbox:
 
     def decide(self) -> None:
         self._admit_and_remove()
-        self.commands = decide(self.aircrafts, self.formation_lanes, self.pilots)
+        self.commands = decide(
+            self.aircrafts, self.formation_lanes, self.pilots)
         self.pilot_executions += 1
         self.command_age = 0
 
@@ -289,8 +294,10 @@ class Sandbox:
     def _measure(self) -> None:
         sc = self.scenario
         positions = np.array([a.position for a in self.aircrafts])
-        speeds = np.linalg.norm(np.array([a.velocity for a in self.aircrafts]), axis=1)
-        self.max_speed_ratio = max(self.max_speed_ratio, float(speeds.max()) / sc.v_max)
+        speeds = np.linalg.norm(
+            np.array([a.velocity for a in self.aircrafts]), axis=1)
+        self.max_speed_ratio = max(
+            self.max_speed_ratio, float(speeds.max()) / sc.v_max)
         others = positions[1:] if self.aircrafts[0] is self.free_rider else None
         if others is not None and len(others):
             d = (
@@ -374,7 +381,8 @@ def run_headless(duration: float, scenario: Scenario | None = None) -> dict[str,
     frame_steps = round(PHYSICS_HZ / RENDER_HZ)
     for k in range(steps):
         if k % frame_steps == 0:  # the "user" acts once per rendered frame
-            sandbox.set_free_rider_command(scripted_free_rider(sandbox, sandbox.time))
+            sandbox.set_free_rider_command(
+                scripted_free_rider(sandbox, sandbox.time))
         sandbox.step()
     wall = time.perf_counter() - start
     return {
@@ -425,10 +433,12 @@ def run_interactive(scenario: Scenario | None = None) -> None:
     pygame.init()
     width, height = 1280, 720
     try:  # vsync avoids tearing; not every platform/driver supports it
-        screen = pygame.display.set_mode((width, height), pygame.SCALED, vsync=1)
+        screen = pygame.display.set_mode(
+            (width, height), pygame.SCALED, vsync=1)
     except pygame.error:
         screen = pygame.display.set_mode((width, height))
-    pygame.display.set_caption("Loom — multi-rate aircraft motion with a free rider")
+    pygame.display.set_caption(
+        "Loom — multi-rate aircraft motion with a free rider")
     font = pygame.font.SysFont("monospace", 15)
     clock = pygame.time.Clock()
 
@@ -444,7 +454,8 @@ def run_interactive(scenario: Scenario | None = None) -> None:
     trail: list[np.ndarray] = []
     accumulator = 0.0
     last = time.perf_counter()
-    window = (last, sandbox.physics_executions, sandbox.pilot_executions, sandbox.time)
+    window = (last, sandbox.physics_executions,
+              sandbox.pilot_executions, sandbox.time)
     measured = {"physics": 0.0, "pilot": 0.0, "rtf": 0.0}
     d_safe = sc.v_max * sc.t_react + sc.v_max**2 / (2.0 * sc.b_max)
 
@@ -466,7 +477,8 @@ def run_interactive(scenario: Scenario | None = None) -> None:
         half = sc.lane_width / 2.0
         x0, y0 = to_screen(_vec(0.0, half))
         x1, y1 = to_screen(_vec(sc.lane_length, -half))
-        pygame.draw.rect(layer, (34, 40, 52), pygame.Rect(x0, y0, x1 - x0, y1 - y0))
+        pygame.draw.rect(layer, (34, 40, 52),
+                         pygame.Rect(x0, y0, x1 - x0, y1 - y0))
         for y in (half, -half):
             pygame.draw.line(
                 layer,
@@ -601,7 +613,8 @@ def run_interactive(scenario: Scenario | None = None) -> None:
                 continue
             if show_radii:
                 pygame.draw.circle(
-                    screen, (52, 60, 96), pa, int((d_safe + sc.radius) * scale), 1
+                    screen, (52, 60, 96), pa, int(
+                        (d_safe + sc.radius) * scale), 1
                 )
             pygame.draw.line(screen, (90, 160, 90), pr, pa, 1)
             pygame.draw.circle(screen, (90, 200, 90), pr, 3, 1)
@@ -624,7 +637,8 @@ def run_interactive(scenario: Scenario | None = None) -> None:
         pygame.draw.line(screen, (120, 130, 150), (mx0, my), (mx1, my), 1)
         for a in sandbox.aircrafts:
             u = mx0 + (mx1 - mx0) * a.position[0] / sc.lane_length
-            colour = (255, 90, 70) if a is sandbox.free_rider else (120, 170, 255)
+            colour = (255, 90, 70) if a is sandbox.free_rider else (
+                120, 170, 255)
             v = int(my - a.position[1] / sc.lane_width * 6)
             pygame.draw.circle(screen, colour, (int(u), v), 2)
         view = width / scale / sc.lane_length * (mx1 - mx0)
@@ -659,13 +673,16 @@ def run_interactive(scenario: Scenario | None = None) -> None:
         if paused and not failure:
             lines.append("PAUSED")
         for i, text in enumerate(lines):
-            screen.blit(font.render(text, True, (230, 230, 230)), (12, 30 + 18 * i))
+            screen.blit(font.render(text, True, (230, 230, 230)),
+                        (12, 30 + 18 * i))
         if failure:
             pygame.draw.rect(
-                screen, (60, 10, 10), pygame.Rect(40, height - 260, width - 80, 230)
+                screen, (60, 10, 10), pygame.Rect(
+                    40, height - 260, width - 80, 230)
             )
             screen.blit(
-                font.render("SIMULATION STOPPED — exception:", True, (255, 160, 160)),
+                font.render("SIMULATION STOPPED — exception:",
+                            True, (255, 160, 160)),
                 (52, height - 252),
             )
             for i, text in enumerate(failure):

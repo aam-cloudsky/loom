@@ -1,79 +1,80 @@
-"""Reference formation dynamics.
+"""Lane dynamics.
 
-This module propagates a formation of virtual reference particles through
-a lane.
+This module propagates the reference particles belonging to a lane's
+formation while accounting for obstacles occupying the lane.
 
-Reference-particle motion is divided into two stages:
+Reference-particle motion is divided into three stages:
 
-1. Planning determines the position-dependent reference velocity from the
-   acceleration, hardware, and braking envelopes.
-2. Execution uses the Intelligent Driver Model (IDM) to reconcile that
-   reference velocity with the state of the immediately preceding particle.
+1. Planning determines the position-dependent reference velocity from
+   the acceleration, hardware, and braking envelopes.
+2. Leader selection identifies the closest longitudinal object ahead,
+   considering both formation particles and lane obstacles.
+3. Execution uses the Intelligent Driver Model (IDM) to reconcile the
+   planned velocity with the effective leader's state.
 
-References that reach the lane destination leave the in-transit formation
-and remain at the destination until their associated aircraft arrive.
+Only reference particles belonging to the formation are propagated.
+Obstacles are externally controlled and influence the IDM without
+being modified by this module.
+
+References that reach the lane destination leave the in-transit
+formation and remain at the destination until their associated
+aircraft arrive.
 """
 
 import numpy as np
 
-from loom.models.formation import Formation, ReferenceParticle
 from loom.models.lane import Lane
+from loom.models.reference_particle import ReferenceParticle
 from loom.models.quantities import Position, Time, Velocity
 
 
-class FormationDynamics:
-    """Propagate a reference formation through a lane."""
+class LaneDynamics:
+    """Propagate a lane's reference formation."""
 
     @classmethod
     def advance(
         cls,
-        formation: Formation,
         lane: Lane,
         dt: Time,
     ) -> None:
-        """Advance the formation by one simulation time step."""
+        """Advance the lane's formation by one simulation time step."""
 
         states = cls._next_particle_states(
-            formation=formation,
             lane=lane,
             dt=dt,
         )
 
         cls._update_particles(
-            formation=formation,
+            lane=lane,
             states=states,
         )
 
         cls._update_destinations(
-            formation=formation,
             lane=lane,
         )
 
     @classmethod
     def _next_particle_states(
         cls,
-        formation: Formation,
         lane: Lane,
         dt: Time,
     ) -> list[tuple[Position, Velocity]]:
         """Compute the next state of each in-transit reference particle."""
 
         states: list[tuple[Position, Velocity]] = []
-        particles = formation.in_transit
 
-        for index, particle in enumerate(particles):
-            leader = (
-                particles[index - 1]
-                if index > 0
-                else None
-            )
-
+        for particle in lane.formation.in_transit:
             position = cls._longitudinal_position(
                 particle=particle,
                 lane=lane,
             )
 
             speed = cls._longitudinal_speed(
+                particle=particle,
+                lane=lane,
+            )
+
+            leader = cls._find_leader(
                 particle=particle,
                 lane=lane,
             )
@@ -108,15 +109,97 @@ class FormationDynamics:
 
         return states
 
+    @classmethod
+    def _find_leader(
+        cls,
+        particle: ReferenceParticle,
+        lane: Lane,
+    ) -> ReferenceParticle | None:
+        """Find the closest longitudinal leader ahead of a particle.
+
+        Candidates include reference particles belonging to the
+        formation and obstacles occupying the lane.
+
+        Obstacles outside the lane's lateral boundaries are ignored.
+        """
+
+        position = cls._longitudinal_position(
+            particle=particle,
+            lane=lane,
+        )
+
+        leader: ReferenceParticle | None = None
+        nearest_gap = float("inf")
+
+        candidates = (
+            *lane.formation.in_transit,
+            *lane.obstacles,
+        )
+
+        for candidate in candidates:
+            if candidate is particle:
+                continue
+
+            candidate_position = cls._longitudinal_position(
+                particle=candidate,
+                lane=lane,
+            )
+
+            gap = candidate_position - position
+
+            if gap <= 0.0 or gap >= nearest_gap:
+                continue
+
+            if not cls._is_within_lane(
+                particle=candidate,
+                lane=lane,
+            ):
+                continue
+
+            leader = candidate
+            nearest_gap = gap
+
+        return leader
+
+    @staticmethod
+    def _is_within_lane(
+        particle: ReferenceParticle,
+        lane: Lane,
+    ) -> bool:
+        """Check whether a particle occupies the lane's lateral region."""
+
+        displacement = particle.position - lane.origin
+
+        longitudinal_position = float(
+            np.dot(
+                displacement,
+                lane.direction,
+            )
+        )
+
+        if not 0.0 <= longitudinal_position <= lane.length:
+            return False
+
+        lateral_displacement = (
+            displacement
+            - lane.direction * longitudinal_position
+        )
+
+        lateral_distance = float(
+            np.linalg.norm(lateral_displacement)
+        )
+
+        return lateral_distance <= lane.width / 2.0
+
     @staticmethod
     def _update_particles(
-        formation: Formation,
+        lane: Lane,
         states: list[tuple[Position, Velocity]],
     ) -> None:
         """Commit the next states of in-transit reference particles."""
 
         for particle, (position, velocity) in zip(
-            formation.in_transit,
+            lane.formation.in_transit,
             states,
             strict=True,
         ):
@@ -126,10 +209,11 @@ class FormationDynamics:
     @classmethod
     def _update_destinations(
         cls,
-        formation: Formation,
         lane: Lane,
     ) -> None:
         """Move completed references to the lane destination."""
+
+        formation = lane.formation
 
         completed = [
             particle
@@ -211,15 +295,12 @@ class FormationDynamics:
                 lane=lane,
             )
 
-            gap = (
-                leader_position
-                - position
-            )
+            gap = leader_position - position
 
             if gap <= 0.0:
                 raise RuntimeError(
-                    "Invalid formation state: a reference particle "
-                    "reached or passed its leader"
+                    "Invalid lane state: a reference particle "
+                    "reached or passed its effective leader"
                 )
 
             leader_speed = cls._longitudinal_speed(
@@ -227,10 +308,7 @@ class FormationDynamics:
                 lane=lane,
             )
 
-            closing_speed = (
-                speed
-                - leader_speed
-            )
+            closing_speed = speed - leader_speed
 
             desired_gap = cls._desired_gap(
                 particle=particle,

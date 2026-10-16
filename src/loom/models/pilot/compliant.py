@@ -58,7 +58,7 @@ from loom.models.aircraft import Aircraft
 from loom.models.reference_particle import ReferenceParticle
 from loom.models.quantities import Acceleration
 from loom.nodes.aircraft_motion.neighborhood import Neighborhood
-from loom.nodes.aircraft_motion.pilot.base import Pilot
+from loom.models.pilot.base import Pilot
 
 
 class CompliantPilot(Pilot):
