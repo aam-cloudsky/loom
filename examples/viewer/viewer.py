@@ -42,7 +42,8 @@ LANE = (58, 58, 55)
 LANE_EDGE = (90, 89, 84)
 TEXT = (240, 239, 236)
 TEXT_MUTED = (160, 159, 150)
-AIRCRAFT = (57, 135, 229)  # blue
+AIRCRAFT = (57, 135, 229)  # blue: compliant (has a mission)
+FREE = (144, 133, 233)  # violet: non-compliant (no mission)
 REFERENCE = (217, 89, 38)  # orange
 HELD = (160, 159, 150)  # reference held at destination
 INACTIVE = (95, 94, 89)
@@ -159,7 +160,9 @@ class Viewer:
             return None
         ids = [a.id for a in active]
         if self.selected not in ids:
-            self.selected = ids[0]
+            # Prefer an aircraft with a mission (the one being guided).
+            guided = [i for i in ids if i in self.sim.missions]
+            self.selected = (guided or ids)[0]
             self.trace = Trace()
         return self.sim.registry.aircraft[self.selected]
 
@@ -322,7 +325,8 @@ class Viewer:
         for aircraft in self.sim.registry.active():
             center = self.to_main(aircraft.position[:2])
             radius = max(5, int(aircraft.radius * self.zoom))
-            pg.draw.circle(self.screen, AIRCRAFT, center, radius)
+            color = AIRCRAFT if aircraft.id in self.sim.missions else FREE
+            pg.draw.circle(self.screen, color, center, radius)
             if aircraft.id == self.selected:
                 pg.draw.circle(self.screen, TEXT, center, radius + 3, 2)
             tip = aircraft.position[:2] + aircraft.velocity[:2] * 0.5
@@ -374,14 +378,15 @@ class Viewer:
         for mission in self.sim.missions.values():
             self.diamond(to_strip(mission.reference.position), 4, REFERENCE)
         for aircraft in self.sim.registry.active():
-            pg.draw.circle(self.screen, AIRCRAFT, to_strip(aircraft.position), 4)
+            color = AIRCRAFT if aircraft.id in self.sim.missions else FREE
+            pg.draw.circle(self.screen, color, to_strip(aircraft.position), 4)
         title = self.font.render(
             f"{self.title}  -  corridor {corridor.length:.0f} m", True, TEXT
         )
         self.screen.blit(title, (margin, 8))
         legend = self.small.render(
-            "blue circle: aircraft   orange diamond: its reference   "
-            "grey diamond: held at destination",
+            "blue: compliant aircraft   violet: non-compliant   "
+            "orange diamond: reference   grey diamond: held at destination",
             True,
             TEXT_MUTED,
         )
@@ -499,9 +504,10 @@ class Viewer:
             self.font.render("SIMULATION STOPPED (R to restart)", True, TEXT),
             (14, HEIGHT - 54),
         )
-        self.screen.blit(
-            self.small.render(message[:150], True, TEXT), (14, HEIGHT - 30)
-        )
+        width = 105
+        for row, start in enumerate(range(0, min(len(message), 2 * width), width)):
+            text = self.small.render(message[start : start + width], True, TEXT)
+            self.screen.blit(text, (14, HEIGHT - 34 + 15 * row))
 
     def draw_help(self) -> None:
         pg = self.pg

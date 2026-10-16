@@ -16,13 +16,17 @@ from collections.abc import Sequence
 from loom.models.aircraft import Aircraft
 from loom.models.lane import Lane
 from loom.models.quantities import Time
-from loom.nodes.reference_motion.lane_dynamics import LaneDynamics
+from loom.nodes.reference_motion.lane_dynamics import (
+    SEMI_IMPLICIT_EULER,
+    LaneDynamics,
+)
 
 
 def advance(
     lane: Lane,
     obstacles: Sequence[Aircraft],
     delta_t: Time,
+    scheme: str = SEMI_IMPLICIT_EULER,
 ) -> None:
     """Advance the reference particles belonging to a lane."""
 
@@ -30,4 +34,5 @@ def advance(
         lane=lane,
         obstacles=obstacles,
         dt=delta_t,
+        scheme=scheme,
     )

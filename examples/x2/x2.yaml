@@ -1,0 +1,57 @@
+# X2: two compliant aircraft keep separation along one corridor.
+#
+# `world` is read by Loom (loom.config): time stepping, aircraft types,
+# corridors and lanes. `experiment` is read by examples/x1 (the consumer):
+# cases, run length and acceptance criteria.
+
+world:
+  simulation:
+    decision_dt: 1/15          # s, pilot decision period (exact fraction)
+    physics_dt: 1/240          # s, must divide decision_dt exactly
+    check_invariants: true
+
+  aircraft_types:
+    uav:
+      radius: 2.08             # m
+      v_max: 20.0              # m/s
+      a_max: &a_max 5.6618720173484425   # m/s^2 = g * tan(30 deg bank)
+      b_max: *a_max            # m/s^2, braking
+      j_max: 20.0              # m/s^3, jolt (jerk)
+      t_react: 1.0             # s
+      pilot: compliant
+
+  corridors:
+    main:
+      origin: [0.0, 0.0, 0.0]
+      destination: [2000.0, 0.0, 0.0]
+      lanes:
+        - width: 50.0              # m
+          min_speed: 5.0           # m/s
+          cruise_speed: 15.0       # m/s (omit for no cruise cap)
+          capacity_reserved: 0.2   # R, separation gain 1 / (1 - R)
+
+experiment:
+  corridor: main
+  aircraft_type: uav
+  max_duration: 600.0              # s of simulated time
+
+  # Two ways to put two aircraft on the corridor:
+  #  - desired_gap: both start at cruise speed, spaced at the IDM desired gap
+  #    s*(v) = (v t_react + v^2 / 2b) / (1 - R). This is NOT an IDM equilibrium
+  #    when v equals the free speed v0: the IDM equilibrium gap is
+  #    s*(v) / sqrt(1 - (v / v0)^4), unbounded at v = v0, so the follower
+  #    brakes and the gap opens;
+  #  - sequential: both start at rest at the origin, the second one
+  #    `headway` seconds after the first (consumer dispatch policy).
+  cases:
+    desired_gap:
+      start: desired_gap
+      leader_progress: 200.0       # m
+      speed: 15.0                  # m/s (cruise)
+    sequential:
+      start: sequential
+      headway: 6.0                 # s
+
+  # Acceptance criteria, fixed BEFORE the experiment (architecture 12.3).
+  criteria:
+    min_clearance: 0.0             # m, surface-to-surface: bodies never touch

@@ -30,6 +30,18 @@ from loom.models.lane import Lane
 from loom.models.quantities import Position, Time, Velocity
 from loom.models.reference_particle import ReferenceParticle
 
+SEMI_IMPLICIT_EULER = "semi_implicit_euler"
+BALLISTIC = "ballistic"
+REFERENCE_UPDATES = (SEMI_IMPLICIT_EULER, BALLISTIC)
+
+
+class InfeasibleSeparation(RuntimeError):
+    """A reference particle reached or passed its effective leader (FR-R5).
+
+    Raised instead of silently continuing: the separation required by the
+    lane could not be preserved under the current update scheme.
+    """
+
 
 class LaneDynamics:
     """Propagate a lane's reference formation."""
@@ -40,17 +52,25 @@ class LaneDynamics:
         lane: Lane,
         obstacles: Sequence[Aircraft],
         dt: Time,
+        scheme: str = SEMI_IMPLICIT_EULER,
     ) -> None:
         """Advance the lane's formation by one simulation time step.
 
         ``obstacles`` are aircraft occupying the lane without belonging to
-        its formation; their state is read, never modified.
+        its formation (their occupancy is decided by the caller); their state
+        is read, never modified. ``scheme`` selects the longitudinal update:
+        ``semi_implicit_euler`` (default, historical) or ``ballistic`` (with
+        the stopping rule of Treiber and Kanagaraj 2015, as in MovSim).
         """
+
+        if scheme not in REFERENCE_UPDATES:
+            raise ValueError(f"Unknown reference update {scheme!r}")
 
         states = cls._next_particle_states(
             lane=lane,
             obstacles=obstacles,
             dt=dt,
+            scheme=scheme,
         )
 
         cls._update_particles(
@@ -68,6 +88,7 @@ class LaneDynamics:
         lane: Lane,
         obstacles: Sequence[Aircraft],
         dt: Time,
+        scheme: str = SEMI_IMPLICIT_EULER,
     ) -> list[tuple[Position, Velocity]]:
         """Compute the next state of each in-transit reference particle."""
 
@@ -105,7 +126,12 @@ class LaneDynamics:
                 position=position,
             )
 
-            next_position, next_velocity = cls._integrate(
+            integrate = (
+                cls._integrate
+                if scheme == SEMI_IMPLICIT_EULER
+                else cls._integrate_ballistic
+            )
+            next_position, next_velocity = integrate(
                 particle=particle,
                 lane=lane,
                 position=position,
@@ -113,6 +139,19 @@ class LaneDynamics:
                 acceleration=acceleration,
                 dt=dt,
             )
+
+            if leader is not None:
+                leader_position = cls._longitudinal_position(
+                    particle=leader,
+                    lane=lane,
+                )
+                reached = float(np.dot(next_position - lane.origin, lane.direction))
+                if reached >= leader_position:
+                    raise InfeasibleSeparation(
+                        "Infeasible separation: a reference particle reached or "
+                        f"passed its effective leader (from {position:.6f} m to "
+                        f"{reached:.6f} m, leader at {leader_position:.6f} m)"
+                    )
 
             states.append(
                 (next_position, next_velocity)
@@ -147,6 +186,7 @@ class LaneDynamics:
             *lane.formation.in_transit,
             *obstacles,
         )
+        obstacle_ids = {id(obstacle) for obstacle in obstacles}
 
         for candidate in candidates:
             if candidate is particle:
@@ -162,7 +202,9 @@ class LaneDynamics:
             if gap <= 0.0 or gap >= nearest_gap:
                 continue
 
-            if not cls._is_within_lane(
+            # Obstacles were already selected as occupying the lane by the
+            # caller (volume criterion); formation references are checked here.
+            if id(candidate) not in obstacle_ids and not cls._is_within_lane(
                 particle=candidate,
                 lane=lane,
             ):
@@ -310,7 +352,7 @@ class LaneDynamics:
             gap = leader_position - position
 
             if gap <= 0.0:
-                raise RuntimeError(
+                raise InfeasibleSeparation(
                     "Invalid lane state: a reference particle "
                     "reached or passed its effective leader"
                 )
@@ -422,6 +464,34 @@ class LaneDynamics:
         return (
             position_vector,
             velocity_vector,
+        )
+
+    @staticmethod
+    def _integrate_ballistic(
+        particle: ReferenceParticle,
+        lane: Lane,
+        position: float,
+        speed: float,
+        acceleration: float,
+        dt: Time,
+    ) -> tuple[Position, Velocity]:
+        """Ballistic update with the stopping rule (MovSim, Treiber 2015).
+
+        advance = v dt + a dt^2 / 2 if a dt >= -v, else -v^2 / (2 a);
+        v' = clip(v + a dt, 0, v_max).
+        """
+
+        if acceleration * dt >= -speed:
+            advance = speed * dt + 0.5 * acceleration * dt * dt
+        else:
+            advance = -0.5 * speed * speed / acceleration
+
+        next_speed = float(np.clip(speed + acceleration * dt, 0.0, particle.v_max))
+        next_position = position + advance
+
+        return (
+            Position(lane.origin + lane.direction * next_position),
+            Velocity(lane.direction * next_speed),
         )
 
     @staticmethod

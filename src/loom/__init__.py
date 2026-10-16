@@ -25,7 +25,9 @@ from loom.models.quantities import Acceleration, Position, Speed, Time, Velocity
 from loom.models.reference_particle import ReferenceParticle
 from loom.models.registry import AircraftRegistry
 from loom.nodes.aircraft_motion.neighborhood import Neighborhood
+from loom.nodes.reference_motion.lane_dynamics import InfeasibleSeparation
 from loom.simulation.invariants import InvariantViolation, check_invariants
+from loom.simulation.obstacles import lane_obstacles, occupies
 from loom.simulation.scenario import (
     activate,
     complete_arrived,
@@ -53,6 +55,7 @@ __all__ = [
     "Corridor",
     "DispatchPolicy",
     "Formation",
+    "InfeasibleSeparation",
     "InvariantViolation",
     "Lane",
     "LoadedConfig",
@@ -77,8 +80,10 @@ __all__ = [
     "config",
     "deactivate",
     "decision_interval",
+    "lane_obstacles",
     "lane_of",
     "make_aircraft",
+    "occupies",
     "reference_of",
     "run",
     "start_mission",

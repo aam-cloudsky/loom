@@ -27,7 +27,12 @@ from loom.nodes.aircraft_motion import flow as aircraft_motion
 from loom.nodes.aircraft_motion.neighborhood import Neighborhood
 from loom.nodes.piloting import flow as piloting
 from loom.nodes.reference_motion import flow as reference_motion
+from loom.nodes.reference_motion.lane_dynamics import (
+    REFERENCE_UPDATES,
+    SEMI_IMPLICIT_EULER,
+)
 from loom.simulation.invariants import check_invariants
+from loom.simulation.obstacles import formation_members, lane_obstacles
 from loom.simulation.scenario import complete_arrived
 
 RATIO_TOLERANCE = 1e-9
@@ -40,8 +45,15 @@ class SimulationConfig:
     decision_dt: float = 1.0 / 15.0
     physics_dt: float = 1.0 / 240.0
     check_invariants: bool = False
+    reference_update: str = SEMI_IMPLICIT_EULER
 
     def __post_init__(self) -> None:
+        if self.reference_update not in REFERENCE_UPDATES:
+            raise ValueError(
+                f"reference_update must be one of {REFERENCE_UPDATES}; "
+                f"got {self.reference_update!r}"
+            )
+
         if not (math.isfinite(self.physics_dt) and math.isfinite(self.decision_dt)):
             raise ValueError("decision_dt and physics_dt must be finite")
 
@@ -107,14 +119,21 @@ class Simulation:
         """
 
         dt = Time(self.config.physics_dt)
+        lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
+        # Membership changes only at decision boundaries: compute it once.
+        members = {id(lane): formation_members(lane, self.missions) for lane in lanes}
 
         for _ in range(self.config.substeps):
             active = self.registry.active()
             aircraft_motion.advance(active, dt)
 
-            for corridor in self.corridors:
-                for lane in corridor.lanes:
-                    reference_motion.advance(lane, (), dt)
+            # Sequential coupling: references see aircraft at t + h, and the
+            # obstacles of each lane are derived from that state (FR-S5).
+            for lane in lanes:
+                obstacles = lane_obstacles(lane, active, members[id(lane)])
+                reference_motion.advance(
+                    lane, obstacles, dt, self.config.reference_update
+                )
 
             self.physics_steps += 1
 

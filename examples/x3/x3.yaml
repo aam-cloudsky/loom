@@ -1,0 +1,56 @@
+# X3: a compliant aircraft meets a stationary (hovering) non-compliant
+# aircraft inside its lane.
+#
+# `world` is read by Loom (loom.config): time stepping, aircraft types,
+# corridors and lanes. `experiment` is read by examples/x1 (the consumer):
+# obstacle placement, update schemes, run length and acceptance criteria.
+
+world:
+  simulation:
+    decision_dt: 1/15          # s, pilot decision period (exact fraction)
+    physics_dt: 1/240          # s, must divide decision_dt exactly
+    check_invariants: true
+    reference_update: semi_implicit_euler   # overridden per scheme below
+
+  aircraft_types:
+    uav:
+      radius: 2.08             # m
+      v_max: 20.0              # m/s
+      a_max: &a_max 5.6618720173484425   # m/s^2 = g * tan(30 deg bank)
+      b_max: *a_max            # m/s^2, braking
+      j_max: 20.0              # m/s^3, jolt (jerk)
+      t_react: 1.0             # s
+      pilot: compliant
+
+  corridors:
+    main:
+      origin: [0.0, 0.0, 0.0]
+      destination: [2000.0, 0.0, 0.0]
+      lanes:
+        - width: 50.0              # m
+          min_speed: 5.0           # m/s
+          cruise_speed: 15.0       # m/s (omit for no cruise cap)
+          capacity_reserved: 0.2   # R, separation gain 1 / (1 - R)
+
+experiment:
+  corridor: main
+  aircraft_type: uav
+  aircraft_id: uav-1
+  duration: 150.0                  # s of simulated time (the mission is blocked)
+
+  # A non-cooperative aircraft hovering on the lane axis: activated without a
+  # mission, with a pilot that commands zero acceleration (consumer code).
+  obstacle:
+    id: hover-1
+    progress: 600.0                # m from the corridor origin
+    lateral: 0.0                   # m from the lane axis
+
+  # Each scheme is run separately (world.simulation.reference_update).
+  schemes: [semi_implicit_euler, ballistic]
+
+  # Acceptance criteria, fixed BEFORE the experiment (architecture 12.4).
+  # Required separation (FR-R5 open decision 2): bodies only, i.e. the
+  # reference must stop with its centre at least r_aircraft + r_obstacle
+  # behind the obstacle centre.
+  criteria:
+    rest_speed: 0.1                # m/s, reference considered at rest

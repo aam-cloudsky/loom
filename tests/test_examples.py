@@ -57,3 +57,17 @@ def test_viewer_runs_headless() -> None:
     app.loop(max_frames=60)
     assert app.error is None
     assert app.sim.decisions > 0
+
+
+def test_x2_and_x3_run_and_report_their_criteria() -> None:
+    import loom
+
+    x2 = load(EXAMPLES / "x2" / "run.py", "x2_run")
+    config = loom.config.load(x2.DEFAULT_CONFIG)
+    result = x2.run_case(config, config.sections["experiment"]["cases"]["sequential"])
+    assert len(result["criteria"]) == 3
+    x3 = load(EXAMPLES / "x3" / "run.py", "x3_run")
+    config3 = loom.config.load(x3.DEFAULT_CONFIG)
+    outcome = x3.run_scheme(config3, "ballistic")
+    assert len(outcome["criteria"]) == 4
+    assert outcome["reported"]["obstacle_moved_m"] == 0.0

@@ -12,6 +12,7 @@ Example::
         decision_dt: 1/15        # numbers or exact fractions "a/b"
         physics_dt: 1/240
         check_invariants: true
+        reference_update: semi_implicit_euler   # or: ballistic
       aircraft_types:
         uav:
           radius: 2.08           # m
@@ -158,7 +159,10 @@ def _world(data: object, path: str) -> WorldConfig:
 def _simulation(data: object, path: str) -> SimulationConfig:
     sim = _mapping(data, path)
     _keys(
-        sim, path, required={"decision_dt", "physics_dt"}, optional={"check_invariants"}
+        sim,
+        path,
+        required={"decision_dt", "physics_dt"},
+        optional={"check_invariants", "reference_update"},
     )
     check = sim.get("check_invariants", False)
     if not isinstance(check, bool):
@@ -170,6 +174,7 @@ def _simulation(data: object, path: str) -> SimulationConfig:
             ),
             physics_dt=_number(sim["physics_dt"], f"{path}.physics_dt", positive=True),
             check_invariants=check,
+            reference_update=str(sim.get("reference_update", "semi_implicit_euler")),
         )
     except ValueError as error:
         if isinstance(error, ConfigError):
