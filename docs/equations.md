@@ -16,6 +16,7 @@
 | H4 | References move **only along the lane axis**. | Reference equations (§6–§8) are scalar. |
 | H5 | A mission is complete when the aircraft's **longitudinal** progress reaches the corridor length. | Lateral and vertical offsets are ignored for arrival (§10). |
 | H6 | Coupling is **sequential**: in each physics step, aircraft move first; references then read the aircraft at t + h. | Provisional (open decision FR-T3). |
+| H7 | **Homogeneous fleet**: every aircraft of a simulation is identical (size and performance), built from the single `aircraft` profile of the configuration (decision S13). | Lane capacity, spacing and operating speed are exact single numbers (§11). Mixed fleets are out of scope. |
 
 ---
 
@@ -80,29 +81,28 @@ where r̂_ji = (p_i − p_j)/(‖p_i − p_j‖ + ε) points from j to i (unit u
 
 `nodes/reference_motion/lane_dynamics.py::_reference_speed`. At progress x along a lane of length L:
 
-  v_ref(x) = min( √(v_min² + 2·a_max·x), v_max, v_cruise, √(v_min² + 2·b_max·max(0, L − x)) )
+  v_ref(x) = min( √(v_min² + 2·a_max·x), v_max, v_op, √(v_min² + 2·b_max·max(0, L − x)) )
 
-v_min and v_cruise are lane parameters; a_max, b_max, v_max are the reference's constants, copied from its aircraft at `start_mission` (decision D1).
+v_min is a lane parameter; v_op is the lane's **operating speed**, derived from its capacity and reserve (§11, `Lane.operating_speed`); a_max, b_max, v_max are the reference's constants, copied from its aircraft at `start_mission` (decision D1).
 
-## 7. Reference acceleration (IDM)
+## 7. Separation slot and reference acceleration (IDM)
 
-`_idm_acceleration`, `_desired_gap`. For a reference at x with speed v and an effective leader at x_l with speed v_l:
+`models/separation.py::slot`, `lane_dynamics.py::_idm_acceleration`, `_desired_gap` (decisions S6–S8, 2026-10-17). For a reference at x with speed v and an effective leader at x_l with speed v_l:
 
   g = x_l − x                                                     (centre to centre, projected on the lane axis)
   Δv = v − v_l                                                    (positive when closing)
-  d(v) = v·t_react + v²/(2·b_max)                                  (physical separation)
-  β = 1/(1 − R)                                                    (`Lane.separation_gain`, R = `capacity_reserved`)
-  s* = β·d(v) + max(0, v·Δv/(2√(a_max·b_max)))
+  **slot(v) = r_i + r_j + v_e·t_react + v_e²/(2·b_max),   v_e = max(v, v_min)**
+  s* = slot(v) + max(0, v·Δv/(2√(a_max·b_max)))
   a = clip( a_max·[1 − (v/v_ref(x))⁴ − (s*/g)²], −b_max, a_max )
 
-Without a leader the interaction term is 0. A leader always has g > 0 (§9), so the interaction term is finite.
+- The **slot** is the single separation function of Loom: both bodies (r_i, r_j; r_i is the reference's radius, copied from its aircraft) plus the reaction and braking distance. It is measured centre to centre.
+- **Floor.** v_e = max(v, v_min): there is no d(0). Every desired gap is at least **slot(v_min)**, which is the IDM standstill term s0 (11.37 m for the default aircraft and v_min = 5 m/s).
+- **No reserve in the gap.** The capacity reserve R enters only the count of aircraft (§11). (Until 2026-10-17 the gap was β·d(v), with β = 1/(1 − R), no bodies and no floor; that made s* → 0 as v → 0 and let references creep to an obstacle's centre, X3.)
+- Without a leader the interaction term is 0. A leader always has g > 0 (§9).
 
-**Differences from the standard IDM** (Treiber, Hennecke and Helbing 2000, [arXiv:cond-mat/0002177](https://arxiv.org/abs/cond-mat/0002177)):
-- **no standstill distance s0**, so s* → 0 as v → 0;
-- the gap is **centre to centre**, without the body sizes;
-- the time-gap term v·T is replaced by β·d(v), which also includes the braking distance.
+Relation to the standard IDM (Treiber, Hennecke and Helbing 2000, [arXiv:cond-mat/0002177](https://arxiv.org/abs/cond-mat/0002177)): s0 + v·T is replaced by slot(v), which contains the bodies, the reaction distance and the braking distance, and is floored at v_min.
 
-The first two explain the X3 failure: a reference stopping behind an obstacle creeps to the obstacle's centre (`docs/architecture.md` §12.4). Changing this is open decision 11 of the requirements.
+**Equilibrium flow.** With equal speeds, q(v) = v / slot(v) has a maximum at v\* = √(2r·2b) ≈ 6.9 m/s (≈ 1630 aircraft/h for the default aircraft): the lane's physical capacity (fundamental diagram). The IDM's own equilibrium, with free speed v₀ = v_op, has a larger gap, slot(v)/√(1 − (v/v₀)⁴), and therefore a lower flow (≈ 1305 /h at most for the M3 lane).
 
 ## 8. Reference integration
 
@@ -115,11 +115,17 @@ Selected by `SimulationConfig.reference_update`:
 
 The reference position is always put back on the lane axis: p_r = O_lane + x'·d.
 
-## 9. Leader, obstacles and infeasibility
+## 9. Leader, obstacles, the floor and infeasibility
 
 - **Effective leader** (`_find_leader`, FR-R3): the nearest object strictly ahead (g > 0) along the axis among the in-transit references of the formation that lie within the lane, and the lane's obstacles. An object level with or behind the reference is never its leader.
 - **Obstacles** (`simulation/obstacles.py`, FR-S5): active aircraft that occupy the lane and do not belong to its formation. Occupancy: 0 ≤ s ≤ L and lateral distance ≤ width/2 + r.
-- **Infeasibility** (FR-R5): `InfeasibleSeparation` is raised when the updated reference position reaches its leader's position *before* the update, x'(t + h) ≥ x_l(t). (The leader's own update in the same step is not considered, because all states are committed together afterwards.) The state is never silently corrected. A guard for g ≤ 0 also exists in `_idm_acceleration`, but it cannot be reached, because such an object is never a leader.
+- **Stopping at the floor** (`_limit_to_stop_at_floor`, decisions S11 and S14). The IDM gap is a soft target: alone, a reference reaches slot(v_min) behind a stopped leader still at ≈ 4.9 m/s. Before integrating, the acceleration is limited so that the next speed does not exceed the discrete stopping speed
+
+  v_stop = v_l + v_b,   v_b²/(2·b_max) + (3/2)·h·v_b = x_floor − x,   x_floor = x_l − slot(v_min)
+
+  (continuous limit √(2·b_max·(x_floor − x)), the same braking envelope as the destination in §6), and never below −b_max. The reference therefore brakes at most at b_max and stops at x_floor: it **brakes and waits**, and accelerates again by itself when the leader leaves.
+- **Floor backstop** (`_respect_floor`): if an update would still end inside the floor (an obstacle appearing inside it, where braking at b_max is not enough), the reference stops at the floor, moving no faster than the leader; a reference already inside the floor **stays where it is, at rest**. The lane's minimum separation is never violated by a reference.
+- **Infeasibility** (FR-R5): `InfeasibleSeparation` is kept as a guard (reference at or past its leader), but with the floor it cannot be reached in normal operation: references cannot collide. Physical collisions are measured on aircraft (§4, §11).
 - **Destination** (`_update_destinations`, FR-R6): a reference with x ≥ L is placed at the lane destination with velocity v_min·d and is no longer propagated. Held references are not leaders (open question 1).
 
 ## 10. Arrival and mission completion
@@ -132,18 +138,31 @@ Checked at decision boundaries; the mission is removed and the aircraft deactiva
 
 **Entry.** `start_mission` puts the aircraft and its reference on the lane axis at the given progress (default 0) and speed, by default the lane's minimum speed v_min (the corridor model: aircraft enter at v_min; admission does the same). Starting at rest is still possible explicitly (speed 0).
 
-## 11. Admission and traffic metrics
+## 11. Lane capacity, admission and traffic metrics
 
-`simulation/admission.py` (FR-S1), `metrics.py` (FR-E1, FR-E5):
+`models/separation.py::lane_capacity`, `simulation/admission.py` (FR-S1), `metrics.py` (FR-E1, FR-E5); decisions S8–S10 and S13.
 
-- admission headway: h_adm = β·(d(v_min) + buffer)/v_min, with t_react and b_max of the entering aircraft; with buffer = 0 it is the legacy headway h(v) = β·d(v)/v at the entry speed. Entry is blocked while now < t_last_entry + h_adm − 1e-9 s;
-- entry check: every active aircraft satisfies ‖p − O_lane‖ − r − r_new ≥ d(v_min) + buffer;
+**Capacity.** For a lane of length L, minimum speed v_min and reserve R (homogeneous fleet, radius r):
+
+  N_max = ⌊L / slot(v_min)⌋          (maximum number of aircraft, all at the floor)
+  N_av = ⌊(1 − R)·N_max⌋             (available; the reserve is a fraction of the count)
+  s = L / N_av                        (uniform spacing of the available aircraft)
+  slot(v_op) = s  →  v_op = b·(−t_react + √(t_react² + 2·(s − 2r)/b)), clipped to [v_min, v_max]
+
+A lane with N_max = 0 or N_av = 0, or with v_max < v_min, is rejected. Example (M3 lane, 500 m, R = 0.2): N_max = 43, N_av = 34, s = 14.71 m, v_op = 6.65 m/s. Higher R means fewer aircraft at a higher speed (R = 0.5: 21 at 10.3 m/s).
+
+**Admission.**
+- headway h = s / v_op (entries spread the available aircraft uniformly at the operating speed); entry is blocked while now < t_last_entry + h − 1e-9 s;
+- entry check: every active aircraft is at least slot(v_min) from the lane origin, centre to centre;
+- admitted aircraft start at the corridor origin at v_min.
+
+**Metrics.**
 - **collision:** c_ij < 0 in a sample; **minimum clearance:** min of c_ij over all pairs and samples;
-- **loss of separation:** consecutive aircraft of a corridor (by progress) whose longitudinal surface gap is below d(v) of the follower;
-- **mean travel speed:** Σ (L − s_first) / Σ (t_removed − t_first), where s_first and t_first are the progress and time at the mission's first sample (end of its first interval) and t_removed is the removal boundary. The distance is to the arrival line, not the path flown;
+- **loss of separation:** consecutive aircraft of a corridor (by progress) whose centre gap is below slot(v) of the follower (its own lane's v_min);
+- **mean travel speed:** Σ (L − s_first) / Σ (t_removed − t_first), from the mission's first sample to its removal boundary; the distance is to the arrival line, not the path flown;
 - entry and completion times are stamped at the decision boundary where the mission starts or is removed.
 
-Analytical baselines used in M3: admission capacity 3600/h_adm; kinematic capacity 3600·v/d(v); IDM desired-gap flow 3600·v/(β·d(v)).
+**Analytical baselines used in M3:** N_max, N_av, s, v_op; entry capacity 3600/h (and with h rounded up to decision boundaries); the flow peak 3600·v\*/slot(v\*) with v\* = max(√(4rb), v_min).
 
 ## 12. Relation to the legacy equations
 
@@ -153,10 +172,10 @@ Analytical baselines used in M3: admission capacity 3600/h_adm; kinematic capaci
 |---|---|
 | Eq. 1, kinematics | **unchanged** (§2) |
 | Eq. 2, persistent bound v_min ≤ v ≤ v_max | **not enforced.** Aircraft: only ‖v‖ ≤ v_max (§3). References: v ∈ [0, v_max] (§8); v_min appears only in v_ref (§6), at the destination (§9) and at admission (§11). |
-| Eq. 3, d(v) | **unchanged** (§7) |
-| Eq. 4–5, β | form d_β = β·d(v) **unchanged**; **parametrization changed**: β is no longer a lane input (`separation_gain ≥ 1`) but derived, β = 1/(1 − R) from `capacity_reserved` R ∈ [0, 1) |
-| Eq. 6, headway h(v) | **implemented** at admission, at v = v_min (§11) |
-| Eq. 7–9, v_ref(x) | **unchanged**, plus v_cruise (§6) |
-| Eq. 10–13, IDM | **unchanged** formula (§7) |
-| collision guard: g ≤ 0 → a = −b_max | **replaced** by `InfeasibleSeparation` (§9) |
+| Eq. 3, d(v) | **extended** into the slot: + both radii, speed floored at v_min (§7) |
+| Eq. 4–5, β | **removed from the gap.** The reserve R now applies to the count of aircraft (N_av, §11), as the reserve η of SkyCorridor |
+| Eq. 6, headway h(v) | **replaced** by h = s/v_op from the lane capacity (§11) |
+| Eq. 7–9, v_ref(x) | **unchanged** form; the cruise cap is the derived v_op (§6) |
+| Eq. 10–13, IDM | **changed** desired gap: s* = slot(v) + closing term (§7) |
+| collision guard: g ≤ 0 → a = −b_max | **replaced** by stopping at the floor (§9) |
 | aircraft-level IDM and NAVIGATE/AVOID pilot (`docs/legacy/aircraft_motion_docs/`) | **replaced** by the reference particle (IDM) plus the APF pilot (§5) |

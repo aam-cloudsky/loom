@@ -71,7 +71,7 @@ uv run pytest && uv run mypy && uv run ruff check src tests examples
 | | |
 |---|---|
 | **Implemented** | one-lane corridors; one separation slot (bodies, reaction, braking) with a mandatory floor at the lane minimum speed; lane capacity with a reserve and a derived operating speed; the compliant (reference-tracking) pilot; non-compliant aircraft as a mechanism (an aircraft without a mission, with a pilot written by the consumer, e.g. the hovering pilot of `examples/x3`); derived obstacles; admission queue at the corridor origin; traffic and safety metrics; overlap detection; YAML configuration; pygame-ce viewer |
-| **Known limitations** | all aircraft of a simulation are identical (homogeneous fleet, by design); speed falls with traffic: ≈ 380 decision rounds per second with ~2 aircraft, ≈ 25 with ~20 (NFR-1 target: 300) |
+| **Known limitations** | all aircraft of a simulation are identical (homogeneous fleet, by design); a saturated lane carries ≈ 73 % of its designed entry capacity (IDM equilibrium below the operating speed, `docs/architecture.md` §12.7); speed falls with traffic: ≈ 380 decision rounds per second with ~2 aircraft, ≈ 16 with ~26 (NFR-1 target: 300) |
 | **Planned, not implemented** | lane changes, split and merge; two directions; multiple connected corridors; trajectory-based conformance measures |
 
 Details and open questions: `docs/architecture.md` §12–§13.

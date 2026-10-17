@@ -274,7 +274,7 @@ def decision_interval(scenario, simulation, registry, missions, corridors, cfg):
 |---|---|---|
 | exact constant-acceleration kinematics | `nodes/aircraft_motion/kinematics.py` | ballistic for aircraft |
 | acceleration shaping (a_max, j_max, v_max envelope) | `nodes/aircraft_motion/dynamics.py` | applied between command and kinematics, like BlueSky's performance limits |
-| IDM, planned speed v_ref(x) = min(v_acc, v_max, v_cruise, v_brake) | `nodes/reference_motion/lane_dynamics.py` | desired gap s* = β·(v·t_react + v²/2b) + closing term, β = 1/(1−R) |
+| IDM, planned speed v_ref(x) = min(v_acc, v_max, v_op, v_brake) | `nodes/reference_motion/lane_dynamics.py` | desired gap s* = slot(v) + closing term; slot(v) = 2r + v_e·t_react + v_e²/2b, v_e = max(v, v_min); stops at the floor slot(v_min) braking at most b_max (`docs/equations.md` §7, §9) |
 | compliant pilot (APF) | `models/pilot/compliant.py` | **sums** attraction to the reference and repulsion from neighbors |
 
 - **Reference update scheme** (`SimulationConfig.reference_update`, YAML `world.simulation.reference_update`):
@@ -282,7 +282,7 @@ def decision_interval(scenario, simulation, registry, missions, corridors, cfg):
   - `ballistic`: ballistic update with a stopping rule, as in MovSim's `Vehicle.updatePositionAndSpeed`: advance = v·h + ½·a·h² if a·h ≥ −v, otherwise −v²/(2a); v ← clip(v + a·h, 0, v_max).
 
   The ballistic scheme gives the correct stopping position. It does not by itself guarantee stopping before the leader (X3, §12.4).
-- **Infeasibility is explicit (FR-R5, FR-D3).** Reference motion raises `InfeasibleSeparation` when a reference has a non-positive gap to its effective leader, or when an update would take it to or past its leader. The state is never silently corrected.
+- **The floor is never crossed (FR-R5, decisions S11 and S14).** A reference brakes (at most at b_max) to stop at slot(v_min) behind its leader; an update that would still end inside the floor stops at the floor, and a reference already inside it stays at rest. `InfeasibleSeparation` remains as a guard (reference at or past its leader) but cannot be reached in normal operation.
 - **Methodology note.** BlueSky *selects* between autopilot and conflict-resolution commands. Loom's compliant pilot *sums* attraction and repulsion. Selection-based pilots and velocity-obstacle methods (ORCA/RVO2) are possible future comparisons.
 
 ---
@@ -301,7 +301,8 @@ src/loom/
 │   ├── lane.py                     (no obstacle list)
 │   ├── corridor.py                 new
 │   ├── mission.py                  new: Mission, reference_of, lane_of
-│   └── registry.py                 new: AircraftRegistry
+│   ├── registry.py                 new: AircraftRegistry
+│   └── separation.py               new (2026-10-17): slot, AircraftProfile, lane capacity (N_max, N_av, v_op, headway)
 ├── config.py                       YAML world configuration: schema, validation, build_simulation, make_aircraft
 ├── nodes/                          operations on the domain (historical name)
 │   ├── aircraft_motion/            advance(active_aircraft, dt); dynamics; kinematics; neighborhood
@@ -425,6 +426,9 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 | `720e1df` | metric fixes from the external review (2026-10-17): completion stamped at the removal boundary, global minimum clearance, per-mission travel distance |
 | `52d316c` | documentation review (2026-10-17): `docs/README.md` (status of every document), `docs/equations.md`, `reed-sync` removed, `aircraft_motion` docs moved to `docs/legacy/` |
 | `397d5de` | pilot decision (Davi, 2026-10-17): geometric tracking length L, critically damped; missions enter at v_min; new golden master G5 (§12.6) |
+| `cd49d69` | documentation of the pilot decision |
+| `5c38e1c` | separation slot with a floor at v_min, reserve on the count, derived operating speed, single aircraft profile (decisions S1–S14; §12.7) |
+| `ee4a01c` | reference stops at the floor braking at most b_max (independent review); review fixes |
 
 **Behaviour preservation.** A golden master captured at `43c2199` (n = 1 and 5 aircraft, 60 s, every physics step) is reproduced **bit-identically** by the new implementation, at node level and through the full loop. The IDM, APF, kinematics and dynamics formulas are unchanged.
 
@@ -541,6 +545,8 @@ Analytical baselines (FR-E3): admission capacity 1/h_adm = 1998 /h (1929 /h roun
 
 ### 12.6 Pilot decision and re-run (2026-10-17)
 
+> The X2, X3 and M3 results of this section are superseded by §12.7 (separation and capacity model). The pilot decision itself stands.
+
 **Decisions (Davi):**
 1. **Entry at v_min.** In the corridor model an aircraft enters at the lane's minimum speed; `start_mission` now defaults to v_min, as admission already did. This is the model, not a fix: alone it reduced the X1 peak error only from 20.5 m to 17.0 m.
 2. **Attraction with a geometric tracking length L** (`docs/equations.md` §5): k_p = a_max/L, k_d = 2√k_p (critically damped), L = aircraft radius by default. The repulsion and d_safe are unchanged. The previous law tied the stiffness to the safety distance (lag up to 55 m) and lost damping with speed.
@@ -586,20 +592,63 @@ X1 completion: the aircraft still crosses s = L before its reference reaches the
 
 With the stiffer pilot the jolt limit binds in 6–10 % of the steps in traffic, so it shapes interactions. **It was not removed** (open question 12).
 
+### 12.7 Separation, standstill and capacity model (2026-10-17)
+
+**Decisions (S1–S14):** `references/raw/discussions/2026-10-17_separation_and_capacity_model/decision_record.md`; equations: `docs/equations.md` §7, §9, §11. In short:
+- one separation function, the **slot** = both bodies + reaction + braking, with the speed floored at v_min (s0 = slot(v_min));
+- the reserve R applies to the **count** of aircraft (N_av = ⌊(1 − R)·N_max⌋), never to a gap;
+- the operating (cruise) speed is **derived**: slot(v_op) = L/N_av; the admission headway is (L/N_av)/v_op;
+- **homogeneous fleet** from a single aircraft profile (configuration key `aircraft`);
+- references **brake and wait** at the floor (S14: speed capped so that braking at b_max stops at the floor; a hard backstop for obstacles appearing inside it).
+
+**Verification before the experiments** (`tests/test_separation_model.py`): the slot and its floor; the capacity counts and v_op against an independent bisection; a reference approaching a stopped leader from 5 to 20 m/s, in both update schemes, never enters the floor, stops at slot(v_min) and never brakes harder than b_max; a reference inside the floor freezes; it resumes when the obstacle leaves. An independent review of the first implementation found that the floor was then enforced by an instantaneous stop (≈ 1180 m/s²); the braking cap fixed it (`ee4a01c`).
+
+**Behavior preservation.** Golden master G6 captured at `5c38e1c`: a single aircraft (no leader) is bit-identical to G5; five aircraft change by design.
+
+**Results (criteria unchanged; X3 gained the "obstacle leaves" case, criteria fixed before running):**
+
+| Experiment | Result | Key numbers |
+|---|---|---|
+| X1 | **pass 7/7** | max e_p 0.39 m; operating speed 6.45 m/s (2 km lane, R = 0.2); the reference now reaches the destination (310.15 s) and the aircraft completes 4 ms earlier |
+| X2 `desired_gap` | **pass** | start at v_op spaced at slot(v_op) = 14.29 m; min clearance 10.13 m |
+| X2 `sequential` | **pass** | min clearance 33.90 m |
+| X3, both schemes | **pass 4/4** | reference stops exactly at slot(v_min) = 11.368 m from the obstacle centre, at rest; aircraft–obstacle clearance ≥ 9.59 m |
+| X3, obstacle leaves at 130 s, both schemes | **pass 4/4** | waits at 11.368 m at rest, resumes, mission completed at 349.5 s |
+
+**S-02 is now visible:** at v_op the formation spacing (14.3 m centre to centre) is far inside the pilot's interaction distance (55.3 m surface): the repulsion is active 72 % (`desired_gap`) and 47 % (`sequential`) of the time, and pushes the lead aircraft ahead of its reference by 0.87 m on average (cruise RMS e_p 1.02 m). It stays below the radius, so X2 passes.
+
+**M3 re-run** (500 m lane, R = 0.2: N_max = 43, N_av = 34, s = 14.71 m, v_op = 6.65 m/s, h = 2.21 s; entry capacity 1627 /h, 1588 /h on decision boundaries; flow peak v/slot(v) = 1627 /h at 6.9 m/s). The warm-up was raised to 120 s and the run to 360 s per level, because the traversal time (≈ 78 s at v_op) exceeded the previous 60 s warm-up.
+
+| Demand /h | Throughput /h | Mean depart delay | Still queued | Mean occupancy | Mean travel speed | Min clearance | Losses of separation | Collisions | Overlaps |
+|---|---|---|---|---|---|---|---|---|---|
+| 300 | 300 | 0.33 s | 0 | 6.0 | 6.46 m/s | 7.40 m | 0 | 0 | 0 |
+| 600 | 600 | 0.75 s | 0 | 12.2 | 6.22 m/s | 7.23 m | 0 | 0 | 0 |
+| 900 | 930 | 1.9 s | 1 | 19.0 | 5.91 m/s | 7.22 m | 0 | 0 | 0 |
+| 1200 | 1170 | 7.1 s | 1 | 25.3 | 5.60 m/s | 7.22 m | 0 | 0 | 0 |
+| 1800 | 1185 | 58.8 s | 48 | 26.5 | 5.54 m/s | 7.22 m | 0 | 0 | 0 |
+| 2400 | 1185 | 88.6 s | 114 | 26.5 | 5.54 m/s | 7.22 m | 0 | 0 | 0 |
+
+- **Safety:** no collision, no overlap and **no loss of separation at any demand**; the minimum clearance equals the floor's free space (11.37 − 4.16 = 7.21 m).
+- **Saturation ≈ 1185 /h**, 73 % of the designed entry capacity, with 26.5 aircraft in the lane instead of N_av = 34 and a speed of 5.5 m/s instead of v_op = 6.65 m/s. Two mechanisms explain it (analysis, not tuned):
+  1. **IDM equilibrium below v_op** (risk noted in the decision record): with free speed v₀ = v_op the IDM's equilibrium gap is slot(v)/√(1 − (v/v₀)⁴). Its flow is at most ≈ 1305 /h (at 5 m/s), and ≈ 1156 /h at the measured 5.54 m/s, close to the measured 1185 /h.
+  2. **Entry spacing below the floor:** the headway h = s/v_op is designed at v_op, but aircraft enter at v_min, so the spacing at entry is h·v_min = 11.06 m < slot(v_min) = 11.37 m. The entry check then waits; the measured median entry interval in saturation is 3.0 s instead of 2.27 s.
+- **Performance:** ≈ 330 s of wall time per 360 s level in saturation (≈ 26 aircraft): ≈ 16 decision rounds per second.
+
 ## 13. Open questions
 
 1. Should a reference held at the destination act as a leader for the references behind it?
-2. Admission parameters. The rule is implemented (§12.5); v_min, R and the buffer for real scenarios remain open. **SkyCorridor discrepancy:** SkyCorridor applies R only at admission, while Loom also inflates the in-lane IDM gap by β = 1/(1 − R) (FR-R2). Applying R in both places may count it twice.
+2. ~~Admission parameters / R applied twice~~ — **decided 2026-10-17** (§12.7): R applies only to the count; headway (L/N_av)/v_op. Open: values of v_min and R for real scenarios.
 3. Coupling: keep sequential, or switch to simultaneous?
 4. Split and merge (future): move the reference between formations, or create a new one? Invariant 3 must hold either way.
-5. Feasibility for stopping behind a leader (X3, §12.4): the IDM gap has no standstill term, so references stop at the obstacle's centre. Add s0 (bodies, or bodies plus margin) to FR-R2?
+5. ~~Standstill distance~~ — **decided 2026-10-17** (§12.7): s0 = slot(v_min); references stop at the floor and wait. X3 passes.
 6. ~~X1 outcome~~ — **decided 2026-10-17** (§12.6): entry at v_min and a critically damped attraction with tracking length L. Open sub-question: the value of L (L = r makes compliant aircraft nearly rigid followers; a larger L lets avoidance deflect them).
-7. Completion when the aircraft arrives before its reference: confirm the reading of the completion criterion (§12.2).
-8. **S-02:** the pilot's interaction distance (55.3 m) exceeds the formation spacing (39.4 m surface clearance), so compliant aircraft repel each other at nominal spacing (§12.3). With L = r the repulsion barely deflects them (§12.6), but it is still active.
-9. **Corridor saturation:** ≈ 900 /h with the previous pilot (§12.5), ≈ 1450 /h now (§12.6), between the IDM flow and the kinematic capacity. Explain it against the baselines (roadmap step 3).
+7. ~~Completion when the aircraft arrives before its reference~~ — **decided 2026-10-17**: success.
+8. **S-02:** the pilot's interaction distance (d_safe = 55.3 m, computed at v_max) far exceeds the formation spacing at v_op (≈ 10 m surface clearance): the repulsion is active most of the time in formations (§12.7). With L = r the deflection stays below the radius. Aligning d_safe with the slot is a future pilot decision.
+9. **Corridor saturation:** ≈ 1185 /h with the current model, 73 % of the designed entry capacity (§12.7), explained by the IDM equilibrium below v_op and by the entry spacing h·v_min < slot(v_min). Options: IDM free speed above v_op (e.g. v_max), or a headway that also respects the floor at entry, max(s/v_op, slot(v_min)/v_min). Decision for Davi.
 10. **Write discipline is a convention.** Domain objects are mutable and shared; the one-writer rule (§7) is not enforced. An observer or dispatch policy *can* mutate state it should only read. Enforcement (read-only views, copies) would cost performance and is not done.
 11. **Compliant by configuration vs compliant by observation.** `CompliantPilot` names the intended behavior, not the outcome: a compliant aircraft can still leave its lane or lag its reference. Conformance should be measured on trajectories (rules, tolerances, durations), separately from the pilot type. Not yet implemented.
-12. **Jolt limit:** keep it (binds in 6–10 % of the steps in traffic, §12.6) or remove it (simpler model, one parameter fewer). If kept, j_max should be justified as the aircraft's attitude response, not as a numerical device.
+12. ~~Jolt limit~~ — **decided 2026-10-17**: kept. j_max is to be justified as the aircraft's attitude response.
+13. **References cannot collide any more.** With the floor, `InfeasibleSeparation` is unreachable in normal operation; an obstacle appearing inside the floor freezes the reference instantly (Davi: "it stops and stays where it is"). Physical safety is measured on aircraft (collisions, overlaps). Remove the exception, or keep it as a guard?
 
 ---
 

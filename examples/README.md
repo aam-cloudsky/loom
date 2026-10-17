@@ -19,8 +19,11 @@ Each example reads a YAML file next to it (`x1/x1.yaml`, `x2/x2.yaml`,
 another one with `--config`.
 
 - `world:` is read by Loom (`loom.config`): time stepping (exact fractions
-  such as `1/15` are allowed), aircraft types, corridors and lanes. Unknown
-  keys and invalid values are rejected with the path of the entry.
+  such as `1/15` are allowed), the single `aircraft` profile (every aircraft
+  is built from it: homogeneous fleet), corridors and lanes. A lane has a
+  width, a minimum speed and a capacity reserve R; its operating (cruise)
+  speed is derived, not configured. Unknown keys and invalid values are
+  rejected with the path of the entry.
 - `experiment:` is read by the example: dispatch or demand policy, run
   length, acceptance criteria, viewer settings.
 
@@ -28,12 +31,12 @@ The criteria in `x1.yaml`, `x2.yaml` and `x3.yaml` were fixed before the
 experiments (`docs/architecture.md` §12.1, §12.3, §12.4); changing them after
 seeing results turns a test into a fit.
 
-| Example | Question | Result (2026-10-16) |
+| Example | Question | Result (2026-10-17, `docs/architecture.md` §12.7) |
 |---|---|---|
-| `x1/` | Does one aircraft track its reference? | pass (since the pilot decision of 2026-10-17; failed before, `docs/analysis/x1_compliant_pilot.md`) |
+| `x1/` | Does one aircraft track its reference? | pass (since the pilot decision; failed before, `docs/analysis/x1_compliant_pilot.md`) |
 | `x2/` | Do two compliant aircraft keep separation? | pass (both cases) |
-| `x3/` | Does a reference stop behind a hovering aircraft? | fail (no standstill term in the IDM gap; the aircraft now follows its reference into contact) |
-| `m3_flow/` | How much traffic does the corridor carry? | measurement: saturates near 1450 aircraft/h |
+| `x3/` | Does a reference stop behind a hovering aircraft, wait, and resume when it leaves? | pass (stops at slot(v_min) = 11.37 m; both schemes, both cases) |
+| `m3_flow/` | How much traffic does the corridor carry? | measurement: saturates near 1185 aircraft/h, no loss of separation |
 
 **Tests and results are different evidence.** `tests/test_examples.py` checks
 that each example runs and reports its criteria; it passes whether the
@@ -64,8 +67,9 @@ uv run --group examples python examples/x2/view.py --case desired_gap
 uv run --group examples python examples/x2/view.py --case sequential
 ```
 
-`desired_gap` starts both aircraft at cruise speed, spaced at the IDM desired
-gap; `sequential` dispatches them at v_min 6 s apart. Criterion: the bodies
+`desired_gap` starts both aircraft at the lane's operating speed, spaced at
+the IDM desired gap (the slot at that speed); `sequential` dispatches them at
+v_min 6 s apart. Criterion: the bodies
 never touch (surface clearance > 0), physical limits hold, both missions
 complete. Tracking errors and the APF repulsion are reported. Writes
 `examples/x2/output/` (`x2_report.md`, `x2_metrics.json`, figures).
@@ -82,9 +86,10 @@ without a mission, so Loom derives it as an obstacle of the lane and the
 compliant aircraft's reference treats it as a leader. Each reference update
 scheme (`semi_implicit_euler`, `ballistic`) is run separately. Criteria: the
 reference never reaches the obstacle, stops at least both radii behind its
-centre, at rest; the aircraft keeps a positive clearance. An
-`InfeasibleSeparation` raised by Loom is reported as a result. Writes
-`examples/x3/output/`.
+centre, at rest; the aircraft keeps a positive clearance. A second case
+(`departure` in `x3.yaml`) makes the hovering aircraft leave at 130 s: the
+reference must wait at rest, then resume, and the mission must complete.
+Writes `examples/x3/output/`.
 
 ## `m3_flow/` — demand, admission queue and traffic metrics
 
@@ -96,14 +101,17 @@ uv run --group examples python examples/m3_flow/view.py --demand 900
 
 Aircraft arrive at the corridor origin as a Poisson process (consumer policy)
 and wait in a `loom.OriginQueue`; `loom.admit` lets them in when the
-admission headway h_adm(R) has elapsed and the entry is clear.
+admission headway (L/N_av)/v_op has elapsed and the entry is clear (nobody
+within slot(v_min) of the origin).
 `loom.TrafficRecorder` measures throughput, depart delay, occupancy, speeds,
 minimum clearance, collisions and losses of separation; overlaps are detected
 at every physics step (`detect_overlaps: true`). The report compares the
-measured throughput with the analytical baselines (admission capacity,
-kinematic capacity, IDM desired-gap flow). No pass/fail. Writes
+measured throughput with the analytical baselines from `loom.lane_capacity`
+(N_max, N_av, spacing, operating speed, entry capacity, and the peak of the
+equilibrium flow v/slot(v)). No pass/fail. Writes
 `examples/m3_flow/output/` (`m3_report.md`, `m3_metrics.json`,
-`fig_m3_throughput.png`). Each level takes about 10–145 s of wall time (more aircraft, slower).
+`fig_m3_throughput.png`). Each level simulates 360 s (120 s warm-up) and takes about 40–340 s of wall
+time (more aircraft, slower).
 
 The viewer shows the origin queue length and the mean depart delay.
 
