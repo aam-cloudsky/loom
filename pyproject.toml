@@ -38,6 +38,8 @@ testpaths = ["tests"]
 addopts = "-q --strict-markers --strict-config"
 markers = [
     "slow: long-running simulation (deselect with -m 'not slow')",
+    "acceptance: a functional requirement checked on a scenario (docs/testing.md)",
+    "regression: a recorded outcome that must not change unintentionally",
 ]
 filterwarnings = ["error"]
 

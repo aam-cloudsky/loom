@@ -1,4 +1,12 @@
-"""Examples stay in sync with the public API (they are part of the gates)."""
+"""Examples stay in sync with the public API (they are part of the gates).
+
+Test categories (decision A4, ``docs/testing.md``): these tests check that the
+experiments *run* and that their pre-registered outcomes did not change
+(**regression**). They do not require the experiments to pass: an
+experiment may legitimately fail its criteria (a physically infeasible
+scenario is a result, not a bug). When an intentional model change alters an
+outcome, update the snapshot below and record why in ``docs/decisions.md``.
+"""
 
 import importlib.util
 import os
@@ -21,6 +29,40 @@ def load(path: Path, name: str) -> ModuleType:
     return module
 
 
+# Regression snapshots: pre-registered criterion -> outcome at commit 8e71177.
+X1_OUTCOMES = {
+    "physical limits every step": True,
+    "max e_p (m)": True,
+    "cruise RMS e_p (m)": True,
+    "cruise RMS e_v (m/s)": True,
+    "cruise convergence e_p(end) - e_p(start) (m)": True,
+    "longitudinal overshoot ratio": True,
+    "mission completion time (s)": True,
+}
+X2_SEQUENTIAL_OUTCOMES = {
+    "min surface clearance between the aircraft (m)": True,
+    "physical limits every step (both aircraft)": True,
+    "both missions completed": True,
+}
+X3_OUTCOMES = {
+    "reference never reaches or passes the obstacle": True,
+    "final reference gap to obstacle centre (m)": True,
+    "final reference speed (m/s)": True,
+    "min surface clearance aircraft-obstacle (m)": True,
+}
+X3_DEPARTURE_OUTCOMES = {
+    "reference never reaches the obstacle while it is present": True,
+    "min surface clearance aircraft-obstacle while present (m)": True,
+    "reference speed in the last second before leaving (m/s)": True,
+    "mission completed after the obstacle left (s)": True,
+}
+
+
+def outcomes(criteria: list[dict[str, object]]) -> dict[str, object]:
+    return {str(c["name"]): c["passed"] for c in criteria}
+
+
+@pytest.mark.regression
 def test_x1_runs_and_reports_every_criterion() -> None:
     run = load(EXAMPLES / "x1" / "run.py", "x1_run")
     scenario = sys.modules["scenario"]
@@ -29,7 +71,7 @@ def test_x1_runs_and_reports_every_criterion() -> None:
     names = [c["name"] for c in result["criteria"]]
     assert len(names) == 7
     assert result["reported"]["completion_time_s"] is not None
-    assert all(c["passed"] in (True, False, None) for c in result["criteria"])
+    assert outcomes(result["criteria"]) == X1_OUTCOMES
 
 
 def test_x1_metrics_on_known_signals() -> None:
@@ -59,21 +101,22 @@ def test_viewer_runs_headless() -> None:
     assert app.sim.decisions > 0
 
 
+@pytest.mark.regression
 def test_x2_and_x3_run_and_report_their_criteria() -> None:
     import loom
 
     x2 = load(EXAMPLES / "x2" / "run.py", "x2_run")
     config = loom.config.load(x2.DEFAULT_CONFIG)
     result = x2.run_case(config, config.sections["experiment"]["cases"]["sequential"])
-    assert len(result["criteria"]) == 3
+    assert outcomes(result["criteria"]) == X2_SEQUENTIAL_OUTCOMES
     x3 = load(EXAMPLES / "x3" / "run.py", "x3_run")
     config3 = loom.config.load(x3.DEFAULT_CONFIG)
     outcome = x3.run_scheme(config3, "ballistic")
-    assert len(outcome["criteria"]) == 4
+    assert outcomes(outcome["criteria"]) == X3_OUTCOMES
     assert outcome["reported"]["obstacle_moved_m"] == 0.0
     assert outcome["reported"]["floor_intrusions"] == 0
     leaves = x3.run_scheme(config3, "ballistic", leaves_at=130.0)
-    assert len(leaves["criteria"]) == 4
+    assert outcomes(leaves["criteria"]) == X3_DEPARTURE_OUTCOMES
     assert leaves["reported"]["obstacle_left_at_s"] is not None
 
 
