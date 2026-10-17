@@ -9,6 +9,7 @@ from helpers import A_MAX, aircraft, corridor, simulation, vec
 from loom import (
     Acceleration,
     Aircraft,
+    AircraftProfile,
     Corridor,
     Formation,
     Lane,
@@ -24,8 +25,11 @@ from loom import (
     activate,
     admission_spacing,
     admit,
+    complete_mission,
     decision_interval,
     entry_clear,
+    lane_has_capacity,
+    lane_occupancy,
     run,
     start_mission,
 )
@@ -252,3 +256,30 @@ def test_travel_speed_uses_each_mission_corridor() -> None:
     assert recorder.summary()["mean_travel_speed_mps"] == pytest.approx(
         distance / duration, rel=1e-12
     )
+
+
+def test_admission_caps_occupancy_at_available_aircraft() -> None:
+    """A1: the reserve is an occupancy limit; N_av missions close the entry."""
+
+    sim = simulation()
+    lane = sim.corridors[0].lanes[0]
+    plane = aircraft("next")
+    available = lane.capacity(AircraftProfile.of(plane)).available_aircraft
+    queue = OriginQueue(sim.corridors[0])
+    # Fill the lane with N_av missions far from the origin (entry is clear).
+    for index in range(available):
+        filler = aircraft(f"fill-{index:03d}")
+        start_mission(sim.registry, sim.missions, filler, sim.corridors[0], 1000.0)
+    assert lane_occupancy(lane) == available
+    assert entry_clear(sim, lane, plane)
+    assert not lane_has_capacity(lane, plane)
+    queue.request(plane, 0.0)
+    assert admit(sim, queue) == []  # capacity, not space, blocks the entry
+    assert len(queue) == 1
+
+    # One mission completes: capacity frees and the waiting aircraft enters.
+    done = next(iter(sim.missions.values()))
+    complete_mission(sim.registry, sim.missions, done.aircraft)
+    assert lane_has_capacity(lane, plane)
+    assert [m.aircraft.id for m in admit(sim, queue)] == ["next"]
+    assert lane_occupancy(lane) == available

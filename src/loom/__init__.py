@@ -39,6 +39,8 @@ from loom.simulation.admission import (
     admission_spacing,
     admit,
     entry_clear,
+    lane_has_capacity,
+    lane_occupancy,
 )
 from loom.simulation.invariants import InvariantViolation, check_invariants
 from loom.simulation.obstacles import lane_obstacles, occupies
@@ -106,7 +108,9 @@ __all__ = [
     "decision_interval",
     "entry_clear",
     "lane_capacity",
+    "lane_has_capacity",
     "lane_obstacles",
+    "lane_occupancy",
     "lane_of",
     "make_aircraft",
     "occupies",

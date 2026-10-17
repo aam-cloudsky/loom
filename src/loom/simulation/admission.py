@@ -2,14 +2,23 @@
 
 Dispatched aircraft wait in a queue at the corridor origin and enter only when
 the admission rule allows it; entry is retried at every decision boundary (the
-insertion-queue pattern of SUMO). The rule is **space, not time** (decision
-F5): the next aircraft enters when every active aircraft is at least the
-lane's design spacing
+insertion-queue pattern of SUMO). The rule has two
+conditions, checked together (decisions F5 and A1):
 
-    s = L / N_av,   N_av = floor((1 - R) floor(L / slot(v_min)))
+1. **Capacity (occupancy):** the lane holds fewer than N_av missions,
 
-from the lane origin, centre to centre (``models/separation.py``). Since
-N_av <= N_max, s >= slot(v_min): the floor is respected at entry. Admitted
+       N_av = floor((1 - R) floor(L / slot(v_min))),
+
+   so the reserve R stays free as an operational limit even when traffic
+   compresses towards the floor (a blocked lane). This is an occupancy
+   constraint, not a separation guarantee.
+2. **Entry spacing (space, not time):** every active aircraft is at least
+   the lane's design spacing s = L / N_av from the lane origin, centre to
+   centre (``models/separation.py``). Since N_av <= N_max,
+   s >= slot(v_min): the floor is respected at entry.
+
+A lane can have capacity but no room at the entry (condition 2), or room at
+the entry but no capacity (condition 1, a lane compressed by a blockage). Admitted
 aircraft start their mission at the corridor origin at v_min. The waiting
 time of each aircraft is recorded (``depart_delay``, as SUMO's departDelay).
 
@@ -37,6 +46,23 @@ def admission_spacing(lane: Lane, aircraft: Aircraft) -> float:
     """Return the lane's design spacing s = L / N_av (metres, centre to centre)."""
 
     return lane.capacity(AircraftProfile.of(aircraft)).spacing
+
+
+def lane_occupancy(lane: Lane) -> int:
+    """Return the number of missions on the lane (references in its formation).
+
+    References held at the destination count until their mission completes:
+    their aircraft are still inside the lane.
+    """
+
+    return len(lane.formation.in_transit) + len(lane.formation.at_destination)
+
+
+def lane_has_capacity(lane: Lane, aircraft: Aircraft) -> bool:
+    """Return whether the lane holds fewer than N_av missions (decision A1)."""
+
+    available = lane.capacity(AircraftProfile.of(aircraft)).available_aircraft
+    return lane_occupancy(lane) < available
 
 
 def entry_clear(simulation: Simulation, lane: Lane, aircraft: Aircraft) -> bool:
@@ -89,7 +115,10 @@ def admit(simulation: Simulation, queue: OriginQueue) -> list[Mission]:
 
     while queue.waiting:
         aircraft, requested = queue.waiting[0]
-        if not entry_clear(simulation, lane, aircraft):
+        if not (
+            lane_has_capacity(lane, aircraft)
+            and entry_clear(simulation, lane, aircraft)
+        ):
             break
         queue.waiting.popleft()
         mission = start_mission(
