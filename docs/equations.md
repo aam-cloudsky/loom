@@ -53,20 +53,26 @@ c_ij < 0 means the bodies overlap.
 
 ## 5. Compliant pilot (APF)
 
-`models/pilot/compliant.py::CompliantPilot`. With reference state (p_r, v_r) and neighbors j within clearance d_safe:
+`models/pilot/compliant.py::CompliantPilot(tracking_length=None)`. With reference state (p_r, v_r) and neighbors j within clearance d_safe:
 
   a_cmd = a_max · ( f_att + Σ_j f_rep,ij )
 
-  d_safe = v_max·t_react + v_max²/(2·b_max)                       (55.32 m for the default aircraft)
+  f_att = −(p − p_r)/L − (v − v_r)/V,   V = ½·√(a_max·L)            (attraction; since 2026-10-17, `397d5de`)
 
-  f_att = −(p − p_r)/d_safe − (v − v_r)/(‖v‖ + ‖v_r‖ + ε)
+  d_safe = v_max·t_react + v_max²/(2·b_max)                       (repulsion range; 55.32 m for the default aircraft)
 
   f_rep,ij = r̂_ji · 2^(−c_ij/d_safe) · [1 + (‖v_j − v_i‖/(‖v_i‖ + ‖v_j‖ + ε)) · max(0, cos θ_ij)]
 
 where r̂_ji = (p_i − p_j)/(‖p_i − p_j‖ + ε) points from j to i (unit up to ε), cos θ_ij = r̂_ji·(v_j − v_i)/(‖r̂_ji‖·‖v_j − v_i‖ + ε), and ε = 1e-10.
 
+**The tracking length L** (default: the aircraft radius r = 2.08 m) is the only length of the attraction. In acceleration units k_p = a_max/L and k_d = a_max/V = 2√k_p, so the tracker is **critically damped** (ζ = 1) at every speed, with ω_n = √(a_max/L) = 1.65 rad/s for the default aircraft. Geometric readings:
+- a position error of L commands full acceleration;
+- when the reference accelerates at a_max, the steady lag is a_max/k_p = L (the error constant of a PD loop on a double integrator), so with L = r the aircraft stays within its own body of the reference;
+- √(a_max·L) is the speed gained accelerating at a_max over L/2, which sets the velocity scale V.
+
 **Properties that matter for the results:**
-- The proportional gain is fixed (1/d_safe); the derivative gain 1/(‖v‖ + ‖v_r‖) depends on the state. Linearized, the tracker is under-damped: ω_n = √(a_max/d_safe) = 0.320 rad/s; the damping depends on speed, ζ ≈ 0.295 at ‖v‖ = ‖v_r‖ = 15 m/s (`docs/analysis/x1_compliant_pilot.md`).
+- The repulsion of one neighbor is of order a_max (factor 2^(−c/d_safe) ≤ 1, times 1 + closing term). An error of about L already produces an attraction of the same size, so **L bounds how far avoidance can push a compliant aircraft away from its reference**. With L = r compliant aircraft follow their references almost rigidly; their safety then rests on the reference being feasible (X3, `architecture.md` §12.4).
+- **Previous law (until `720e1df`):** f_att = −(p − p_r)/d_safe − (v − v_r)/(‖v‖ + ‖v_r‖ + ε). Its proportional gain came from the safety distance (steady lag up to d_safe = 55 m) and its damping fell with speed (ζ ≈ 0.295 at 15 m/s); it failed X1 (`docs/analysis/x1_compliant_pilot.md`).
 - Neighbors are taken within *surface* clearance d_safe = 55.3 m. At cruise, the formation spacing s* = 43.6 m centre to centre is a surface clearance of 43.6 − 2·2.08 = 39.4 m < d_safe, so compliant aircraft repel each other at nominal spacing (open decision S-02; 39.4 m is the minimum clearance measured in X2).
 - Non-compliant pilots implement the same `Pilot` interface and receive `reference = None` (FR-P4).
 
@@ -123,6 +129,8 @@ The reference position is always put back on the lane axis: p_r = O_lane + x'·d
   s = (p − O)·d ≥ L
 
 Checked at decision boundaries; the mission is removed and the aircraft deactivated at the first boundary after the crossing.
+
+**Entry.** `start_mission` puts the aircraft and its reference on the lane axis at the given progress (default 0) and speed, by default the lane's minimum speed v_min (the corridor model: aircraft enter at v_min; admission does the same). Starting at rest is still possible explicitly (speed 0).
 
 ## 11. Admission and traffic metrics
 

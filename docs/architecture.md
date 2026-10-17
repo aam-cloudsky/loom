@@ -424,6 +424,7 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 | `77c7380` | documentation of X2, X3, M3/M4 |
 | `720e1df` | metric fixes from the external review (2026-10-17): completion stamped at the removal boundary, global minimum clearance, per-mission travel distance |
 | `52d316c` | documentation review (2026-10-17): `docs/README.md` (status of every document), `docs/equations.md`, `reed-sync` removed, `aircraft_motion` docs moved to `docs/legacy/` |
+| `397d5de` | pilot decision (Davi, 2026-10-17): geometric tracking length L, critically damped; missions enter at v_min; new golden master G5 (§12.6) |
 
 **Behaviour preservation.** A golden master captured at `43c2199` (n = 1 and 5 aircraft, 60 s, every physics step) is reproduced **bit-identically** by the new implementation, at node level and through the full loop. The IDM, APF, kinematics and dynamics formulas are unchanged.
 
@@ -442,6 +443,8 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
   - Validation is strict: unknown or missing keys and invalid values raise `ConfigError` naming the entry.
   - The X1 world built from `examples/x1/x1.yaml` is bit-identical to the code-built one.
   - Dependency added: `pyyaml` (`types-PyYAML` for mypy). The `reed-sync` dependency was removed on 2026-10-17 and `uv lock` was run (`uv.lock` is ignored by git in this repository).
+
+> **Superseded result.** Obtained with the previous pilot law and entry at rest. Current results: §12.6.
 
 **X1 result** (`examples/x1/run.py`; metrics recomputed independently, all values identical):
 
@@ -465,6 +468,8 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 
 ### 12.3 X2: two compliant aircraft keep separation
 
+> **Superseded result.** Obtained with the previous pilot law and entry at rest. Current results: §12.6.
+
 **Setup** (`examples/x2/`): one 2 km corridor, two compliant aircraft. Two cases:
 - `desired_gap`: both start at cruise speed (15 m/s), spaced at the IDM desired gap s*(15) = 43.59 m;
 - `sequential`: both start at rest at the origin, the second 6 s after the first (consumer dispatch policy).
@@ -481,6 +486,8 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 - The minimum aircraft gap (43.6 m) is below the APF interaction distance (d_safe = 55.3 m), so compliant aircraft at nominal spacing repel each other (open decision S-02). The repulsion is active about 2 % (`desired_gap`) and 0.7 % (`sequential`) of the time and disturbs the tracking of the lead aircraft (cruise RMS e_p 1.26 m in `desired_gap`).
 
 ### 12.4 X3: a stationary obstacle in the lane
+
+> **Superseded result.** Obtained with the previous pilot law and entry at rest. Current results: §12.6.
 
 **Setup** (`examples/x3/`): one compliant aircraft with a mission; one non-compliant aircraft hovering on the lane axis at 600 m (activated without a mission, zero-acceleration pilot). Run once per reference-update scheme.
 
@@ -509,6 +516,8 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 - **Overlap detection (FR-W5, detect only)**: `SimulationConfig.detect_overlaps` records an `Overlap` for every overlapping pair at every physics step in `Simulation.overlaps`; the run continues.
 - Demand (Poisson arrivals) is a consumer policy (`examples/m3_flow/run.py`).
 
+> **Superseded result.** Obtained with the previous pilot law (M3 always entered at v_min). Current results: §12.6.
+
 **M3 measurement** (`examples/m3_flow/`): 500 m corridor, one lane, v_min 5 m/s, cruise 15 m/s, R = 0.2, 240 s per demand level, 60 s warm-up, seed 7. No pass/fail.
 
 Analytical baselines (FR-E3): admission capacity 1/h_adm = 1998 /h (1929 /h rounded to decision boundaries); kinematic capacity at cruise v/d(v) = 1549 /h; IDM desired-gap flow at cruise v/s*(v) = 1239 /h.
@@ -530,6 +539,53 @@ Analytical baselines (FR-E3): admission capacity 1/h_adm = 1998 /h (1929 /h roun
 
 **M4 coverage:** FR-S5 (derived obstacles, X3), FR-P4 (non-compliant pilot, X3), FR-W5 (overlap detection), FR-E5 (definitions above), FR-E4 (dt sensitivity in `examples/x1/run.py`). X3 itself fails (§12.4).
 
+### 12.6 Pilot decision and re-run (2026-10-17)
+
+**Decisions (Davi):**
+1. **Entry at v_min.** In the corridor model an aircraft enters at the lane's minimum speed; `start_mission` now defaults to v_min, as admission already did. This is the model, not a fix: alone it reduced the X1 peak error only from 20.5 m to 17.0 m.
+2. **Attraction with a geometric tracking length L** (`docs/equations.md` §5): k_p = a_max/L, k_d = 2√k_p (critically damped), L = aircraft radius by default. The repulsion and d_safe are unchanged. The previous law tied the stiffness to the safety distance (lag up to 55 m) and lost damping with speed.
+
+**Behavior preservation.** The reference trajectories of the golden master are still bit-identical to `43c2199` (reference motion does not depend on aircraft when there are no obstacles); the aircraft trajectories change by design. A new golden master **G5** was captured at `397d5de`.
+
+**Results, with the criteria unchanged:**
+
+| Experiment | Before | Now |
+|---|---|---|
+| X1 | fail (max e_p 20.47 m; overshoot 0.43) | **pass, 7/7** (max e_p 1.16 m; cruise RMS e_p ≈ 4e-12 m; overshoot 0; insensitive to dt) |
+| X2 `desired_gap` | pass (min clearance 39.43 m) | **pass** (39.43 m); lead cruise RMS e_p 1.26 → 0.0019 m; repulsion active 2.0 → 5.6 % of the time |
+| X2 `sequential` | pass (39.46 m) | **pass** (68.42 m; no repulsion: entering at v_min 6 s apart leaves a larger gap) |
+| X3 (both schemes) | fail (reference reaches the obstacle centre; aircraft 33 m away) | **fail, and worse:** the reference still reaches the centre (`InfeasibleSeparation` at 53.6 s) and the aircraft now **touches the obstacle** (min clearance −0.05 m / −0.01 m) |
+
+X1 completion: the aircraft still crosses s = L before its reference reaches the destination (1.16 m ahead while the reference brakes); the completion criterion is read as a pass, as before (open question 7).
+
+**X3 reading.** This is the predicted cost of L = r: a compliant aircraft now follows its reference almost rigidly, so avoidance can no longer keep it away from an obstacle that its reference runs into. Safety rests on the reference being feasible, which makes the missing standstill distance (open question 5) the first issue to decide.
+
+**M3 re-run** (same setup and seed):
+
+| Demand /h | Throughput /h | Mean depart delay | Still queued | Mean occupancy | Mean travel speed | Losses of separation (samples) | Collisions | Overlaps |
+|---|---|---|---|---|---|---|---|---|
+| 300 | 280 | 0.13 s | 0 | 2.5 | 13.9 m/s | 0 | 0 | 0 |
+| 600 | 680 | 0.39 s | 0 | 6.4 | 12.8 m/s | 0 | 0 | 0 |
+| 900 | 880 | 0.87 s | 0 | 9.8 | 11.9 m/s | 24 | 0 | 0 |
+| 1200 | 1180 | 1.7 s | 0 | 14.4 | 10.7 m/s | 561 | 0 | 0 |
+| 1800 | 1440 | 19.4 s | 13 | 20.3 | 9.3 m/s | 3301 | 0 | 0 |
+| 2400 | 1460 | 42.7 s | 45 | 20.7 | 9.2 m/s | 3548 | 0 | 0 |
+
+- Saturation rises from ≈ 900 /h to **≈ 1450 /h**, between the IDM desired-gap flow (1239 /h) and the kinematic capacity (1549 /h), below the admission capacity (1998 /h). Aircraft now leave the origin with their references, so the entry check no longer binds first; the corridor congests instead (travel speed falls from 13.9 to 9.2 m/s).
+- No collision and no overlap. Losses of separation (gap below the bare d(v)) grow with density: the IDM lets the gap fall below β·d(v) when the corridor is congested.
+- **Performance:** ≈ 380 decision rounds per second with ~2.5 aircraft, ≈ 74 with ~10, ≈ 25 with ~20 (wall time 143 s for 240 s at 1800 /h).
+
+**Jolt (jerk) limit, measured before deciding to remove it** (fraction of aircraft-steps at the limit, ‖Δa‖ ≥ 0.999·j_max·h):
+
+| Scenario | All steps | Steps with a neighbor within d_safe |
+|---|---|---|
+| X1 (old pilot / new pilot) | 0.2 % / 0.3–0.5 % | — |
+| M3 900 /h, 60 s | 6.1 % | 6.6 % |
+| M3 1800 /h, 60 s | 10.3 % | 10.5 % |
+| X3 until infeasibility | 1.2 % | 3.2 % |
+
+With the stiffer pilot the jolt limit binds in 6–10 % of the steps in traffic, so it shapes interactions. **It was not removed** (open question 12).
+
 ## 13. Open questions
 
 1. Should a reference held at the destination act as a leader for the references behind it?
@@ -537,12 +593,13 @@ Analytical baselines (FR-E3): admission capacity 1/h_adm = 1998 /h (1929 /h roun
 3. Coupling: keep sequential, or switch to simultaneous?
 4. Split and merge (future): move the reference between formations, or create a new one? Invariant 3 must hold either way.
 5. Feasibility for stopping behind a leader (X3, §12.4): the IDM gap has no standstill term, so references stop at the obstacle's centre. Add s0 (bodies, or bodies plus margin) to FR-R2?
-6. **X1 outcome:** what to do about the compliant pilot's transient (gain design, start-up policy, or criteria) is a modelling decision, not a code fix (§12.2).
+6. ~~X1 outcome~~ — **decided 2026-10-17** (§12.6): entry at v_min and a critically damped attraction with tracking length L. Open sub-question: the value of L (L = r makes compliant aircraft nearly rigid followers; a larger L lets avoidance deflect them).
 7. Completion when the aircraft arrives before its reference: confirm the reading of the completion criterion (§12.2).
-8. **S-02:** the pilot's interaction distance (55.3 m) exceeds the formation spacing (43.6 m), so compliant aircraft repel each other at nominal spacing (§12.3).
-9. **Corridor saturation (§12.5):** measured capacity ≈ 900 /h, limited by the slow departure from the origin. Is this the intended behavior of the entry rule, or should entry depend on references instead of aircraft?
+8. **S-02:** the pilot's interaction distance (55.3 m) exceeds the formation spacing (39.4 m surface clearance), so compliant aircraft repel each other at nominal spacing (§12.3). With L = r the repulsion barely deflects them (§12.6), but it is still active.
+9. **Corridor saturation:** ≈ 900 /h with the previous pilot (§12.5), ≈ 1450 /h now (§12.6), between the IDM flow and the kinematic capacity. Explain it against the baselines (roadmap step 3).
 10. **Write discipline is a convention.** Domain objects are mutable and shared; the one-writer rule (§7) is not enforced. An observer or dispatch policy *can* mutate state it should only read. Enforcement (read-only views, copies) would cost performance and is not done.
 11. **Compliant by configuration vs compliant by observation.** `CompliantPilot` names the intended behavior, not the outcome: a compliant aircraft can still leave its lane or lag its reference. Conformance should be measured on trajectories (rules, tolerances, durations), separately from the pilot type. Not yet implemented.
+12. **Jolt limit:** keep it (binds in 6–10 % of the steps in traffic, §12.6) or remove it (simpler model, one parameter fewer). If kept, j_max should be justified as the aircraft's attitude response, not as a numerical device.
 
 ---
 

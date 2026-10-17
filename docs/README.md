@@ -16,7 +16,7 @@ Start here. Every document in this repository has one of four statuses:
 3. [`equations.md`](equations.md) — every equation, its hypotheses and the function that implements it.
 4. [`../examples/README.md`](../examples/README.md) — the experiments (X1, X2, X3, M3) and the viewer.
 5. [`architecture.md` §12](architecture.md#12-implementation-history-and-experiments) — criteria fixed before each experiment and the results.
-6. [`analysis/x1_compliant_pilot.md`](analysis/x1_compliant_pilot.md) — why the compliant pilot fails X1.
+6. [`analysis/x1_compliant_pilot.md`](analysis/x1_compliant_pilot.md) — why the previous pilot failed X1, and what was decided.
 7. [`architecture.md` §13](architecture.md#13-open-questions) — open questions.
 
 ## Status of every document
@@ -26,7 +26,7 @@ Start here. Every document in this repository has one of four statuses:
 | `../README.md` | current | |
 | `architecture.md` | current | §12 up to §12.2 is history; §12.1–§12.5 are criteria and results |
 | `equations.md` | current | replaces `legacy/flight_dynamics_docs/equations.md` |
-| `analysis/x1_compliant_pilot.md` | analysis | commit `b98e274`; the pilot law is unchanged since |
+| `analysis/x1_compliant_pilot.md` | analysis | pilot law up to `720e1df`; replaced on 2026-10-17 (`397d5de`), see its outcome note |
 | `../examples/README.md` | current | |
 | `implementation/slice-*.md` | historical | slice records of the earlier, Reed-era work |
 | `legacy/flight_dynamics_docs/` | historical | Reed-era `FlightDynamicsFlow` design; `equations.md` there is superseded by `equations.md` here (its §12 lists the differences) |
@@ -50,9 +50,9 @@ Working roadmap (2026-10-17). Each step has a completion criterion; a step is do
 | # | Step | Completion criterion | Status |
 |---|---|---|---|
 | 0 | Trustworthy measurement | Metric definitions in `equations.md` §11, each tested against an independent oracle | **done** (`720e1df`) |
-| 1 | Reliable core behavior | X1 and X3 pass their criteria, fixed before running; open questions 5 and 6 of `architecture.md` §13 decided | open |
+| 1 | Reliable core behavior | X1 and X3 pass their criteria, fixed before running; open questions 5 and 6 of `architecture.md` §13 decided | partial: X1 passes and question 6 decided (2026-10-17); X3 fails (question 5, standstill distance) |
 | 2 | Positioning | One shared scenario (one corridor, fixed demand, one non-compliance disturbance) run in Loom and in a BlueSky-based simulator, with separation, flow and recovery compared; the difference in what each can represent written down | open |
-| 3 | One corridor under demand | Capacity of one lane as a function of R and v_min, compared with the analytical baselines; entry rule settled (open question 9) | partial (M3 measured, not explained) |
+| 3 | One corridor under demand | Capacity of one lane as a function of R and v_min, compared with the analytical baselines; entry rule settled (open question 9) | partial (M3 measured: ≈ 1450 /h; not yet explained) |
 | 4 | Non-compliance | Conformance measured on trajectories (open question 11); effect of one non-compliant aircraft on flow and separation in one lane | open |
 | 5 | Propagation | Two lanes in opposite directions; a propagation measure between lanes defined and measured | open (needs lane geometry for two directions) |
 | 6 | Integration | Corridors built from SkyWeaver route data; experiments in their own repositories | open |

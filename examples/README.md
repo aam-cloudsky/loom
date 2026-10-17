@@ -30,10 +30,10 @@ seeing results turns a test into a fit.
 
 | Example | Question | Result (2026-10-16) |
 |---|---|---|
-| `x1/` | Does one aircraft track its reference? | fail (transient of the compliant pilot; `docs/analysis/x1_compliant_pilot.md`) |
+| `x1/` | Does one aircraft track its reference? | pass (since the pilot decision of 2026-10-17; failed before, `docs/analysis/x1_compliant_pilot.md`) |
 | `x2/` | Do two compliant aircraft keep separation? | pass (both cases) |
-| `x3/` | Does a reference stop behind a hovering aircraft? | fail (no standstill term in the IDM gap) |
-| `m3_flow/` | How much traffic does the corridor carry? | measurement: saturates near 900 aircraft/h |
+| `x3/` | Does a reference stop behind a hovering aircraft? | fail (no standstill term in the IDM gap; the aircraft now follows its reference into contact) |
+| `m3_flow/` | How much traffic does the corridor carry? | measurement: saturates near 1450 aircraft/h |
 
 **Tests and results are different evidence.** `tests/test_examples.py` checks
 that each example runs and reports its criteria; it passes whether the
@@ -103,7 +103,7 @@ at every physics step (`detect_overlaps: true`). The report compares the
 measured throughput with the analytical baselines (admission capacity,
 kinematic capacity, IDM desired-gap flow). No pass/fail. Writes
 `examples/m3_flow/output/` (`m3_report.md`, `m3_metrics.json`,
-`fig_m3_throughput.png`). Each level takes about 10–45 s of wall time.
+`fig_m3_throughput.png`). Each level takes about 10–145 s of wall time (more aircraft, slower).
 
 The viewer shows the origin queue length and the mean depart delay.
 

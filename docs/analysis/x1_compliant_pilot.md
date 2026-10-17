@@ -1,7 +1,14 @@
 # Analysis: why the compliant pilot fails X1
 
-**Status:** analysis only. No code was changed. The pilot law and the X1
-criteria are untouched.
+**Status:** analysis of the pilot law up to commit `720e1df`. No code was
+changed by this analysis.
+
+> **Outcome (2026-10-17, `397d5de`).** Davi decided to make aircraft enter at
+> v_min (the corridor model) and to replace the attraction by a critically
+> damped law with a geometric tracking length L (default: the aircraft
+> radius). With the X1 criteria unchanged, X1 now passes 7/7 (max e_p 1.16 m).
+> See `docs/architecture.md` §12.6 and `docs/equations.md` §5. The law
+> analysed below is no longer the one in the code.
 **Data:** `examples/x1/run.py` at `physics_dt = 1/240 s`, 32 432 samples, one aircraft and its reference starting at rest at the corridor origin.
 
 ---
