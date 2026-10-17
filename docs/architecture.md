@@ -429,6 +429,9 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 | `cd49d69` | documentation of the pilot decision |
 | `5c38e1c` | separation slot with a floor at v_min, reserve on the count, derived operating speed, single aircraft profile (decisions S1–S14; §12.7) |
 | `ee4a01c` | reference stops at the floor braking at most b_max (independent review); review fixes |
+| `bb42d33` | floor intrusions recorded as events; `InfeasibleSeparation` removed |
+| `7728a0c` | leader order maintained by events (F6; §12.8) |
+| `6eccd15` | admission by space (F5; §12.8) |
 
 **Behaviour preservation.** A golden master captured at `43c2199` (n = 1 and 5 aircraft, 60 s, every physics step) is reproduced **bit-identically** by the new implementation, at node level and through the full loop. The IDM, APF, kinematics and dynamics formulas are unchanged.
 
@@ -634,6 +637,34 @@ With the stiffer pilot the jolt limit binds in 6–10 % of the steps in traffic,
   2. **Entry spacing below the floor:** the headway h = s/v_op is designed at v_op, but aircraft enter at v_min, so the spacing at entry is h·v_min = 11.06 m < slot(v_min) = 11.37 m. The entry check then waits; the measured median entry interval in saturation is 3.0 s instead of 2.27 s.
 - **Performance:** ≈ 330 s of wall time per 360 s level in saturation (≈ 26 aircraft): ≈ 16 decision rounds per second.
 
+### 12.8 Admission by space and event-maintained leader order (2026-10-17)
+
+**Decisions F5 and F6** (`references/raw/discussions/2026-10-17_separation_and_capacity_model/decision_record.md` §9):
+- **F5 — admission by space, not time.** The next aircraft enters when the origin is clear by the design spacing s = L/N_av (14.7 m on the M3 lane). The time headway s/v_op is gone.
+- **F6 — leader order maintained by events** (the SUMO `MSLane` pattern). In-transit references are kept ordered by progress: `start_mission` inserts in order, and the floor prevents overtaking. The leader is the next reference ahead or the nearest obstacle ahead (binary search), and lane membership is checked once per reference and step. The old scan stays as the reference implementation. Invariant 6: formation ordered.
+
+**Verification:**
+- F6: 40 random lanes (unsorted, equal positions, off-lane references, obstacles at reference positions) give the same leader objects as the scan.
+- G6 is bit-identical; 192 tests pass.
+- Profiler on the saturated lane (30 aircraft, 10 s): 17.6 s → 7.9 s; leader search 10.1 s → 0.6 s.
+
+**M3 re-run with admission by space** (same lane and seed; X1–X3 do not use admission and are unchanged):
+
+| Demand /h | Throughput /h | Mean depart delay | Still queued | Mean occupancy | Mean travel speed | Min clearance | Losses of separation | Collisions | Overlaps | Floor intrusions |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 300 | 300 | 0.39 s | 0 | 6.0 | 6.47 m/s | 10.64 m | 0 | 0 | 0 | 0 |
+| 600 | 600 | 1.1 s | 0 | 12.1 | 6.24 m/s | 10.62 m | 0 | 0 | 0 | 0 |
+| 900 | 930 | 3.1 s | 1 | 18.8 | 5.97 m/s | 10.59 m | 0 | 0 | 0 | 0 |
+| 1200 | 1080 | 21.2 s | 7 | 22.6 | 5.83 m/s | 10.60 m | 0 | 0 | 0 | 0 |
+| 1800 | 1080 | 70.7 s | 60 | 23.0 | 5.80 m/s | 10.62 m | 0 | 0 | 0 | 0 |
+| 2400 | 1080 | 97.3 s | 126 | 23.1 | 5.80 m/s | 10.62 m | 0 | 0 | 0 | 0 |
+
+**Reading:**
+- **Saturation ≈ 1080 /h** (66 % of the design flow v_op/s = 1627 /h; 1185 /h with the time headway). Each entry now waits until the previous aircraft is 14.7 m from the origin. Entering at 5 m/s and accelerating, it takes ≈ 3.3 s to get there (3600/3.33 ≈ 1080 /h). The time headway admitted at ≈ 11.4 m.
+- The minimum clearance is now ≈ 10.6 m = s − 2r: aircraft are never closer than the design spacing at entry. Previously it was 7.2 m, the floor.
+- No collision, overlap, loss of separation or floor intrusion at any demand.
+- Wall time ≈ 131 s per 360 s level in saturation, ≈ 41 decision rounds per second (was 330 s, ≈ 16).
+
 ## 13. Open questions
 
 1. Should a reference held at the destination act as a leader for the references behind it?
@@ -649,7 +680,7 @@ With the stiffer pilot the jolt limit binds in 6–10 % of the steps in traffic,
 11. **Compliant by configuration vs compliant by observation.** `CompliantPilot` names the intended behavior, not the outcome: a compliant aircraft can still leave its lane or lag its reference. Conformance should be measured on trajectories (rules, tolerances, durations), separately from the pilot type. Not yet implemented.
 12. ~~Jolt limit~~ — **decided 2026-10-17**: kept. j_max is to be justified as the aircraft's attitude response.
 13. ~~InfeasibleSeparation~~ — **decided 2026-10-17:** replaced by `FloorIntrusion` events (detect only, one per onset). M3 at 2400 /h (150 s, 30 aircraft) and X3 record none.
-14. **Performance (NFR-1)** — profiled 2026-10-17 on the saturated M3 lane (30 aircraft, `references/.../profile_m3_saturated.txt`): reference motion takes 74 % of the time, and the leader search alone 57 % (O(N²) per physics step: every reference scans every candidate, projecting and checking lane membership each time). Aircraft motion 18 %, pilots 4 %, overlap detection 3 %. Proposed: a sorted leader search, O(N log N) per lane and step; to be approved.
+14. **Performance (NFR-1)** — the O(N²) leader search (57 % of the time) was replaced by an event-maintained order (§12.8): 2.2× faster under the profiler, ≈ 41 decision rounds per second with ~23 aircraft. Next hot spots: per-reference NumPy work in reference motion (43 %) and aircraft motion (40 %), `profile_m3_after_leader_order.txt`. Target 300 not met.
 
 ---
 

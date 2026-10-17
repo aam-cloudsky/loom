@@ -36,7 +36,7 @@ seeing results turns a test into a fit.
 | `x1/` | Does one aircraft track its reference? | pass (since the pilot decision; failed before, `docs/analysis/x1_compliant_pilot.md`) |
 | `x2/` | Do two compliant aircraft keep separation? | pass (both cases) |
 | `x3/` | Does a reference stop behind a hovering aircraft, wait, and resume when it leaves? | pass (stops at slot(v_min) = 11.37 m; both schemes, both cases) |
-| `m3_flow/` | How much traffic does the corridor carry? | measurement: saturates near 1185 aircraft/h, no loss of separation |
+| `m3_flow/` | How much traffic does the corridor carry? | measurement: saturates near 1080 aircraft/h (admission by space), no loss of separation |
 
 **Tests and results are different evidence.** `tests/test_examples.py` checks
 that each example runs and reports its criteria; it passes whether the
@@ -100,9 +100,9 @@ uv run --group examples python examples/m3_flow/view.py --demand 900
 ```
 
 Aircraft arrive at the corridor origin as a Poisson process (consumer policy)
-and wait in a `loom.OriginQueue`; `loom.admit` lets them in when the
-admission headway (L/N_av)/v_op has elapsed and the entry is clear (nobody
-within slot(v_min) of the origin).
+and wait in a `loom.OriginQueue`; `loom.admit` lets the next one in when there
+is space: every aircraft is at least the design spacing s = L/N_av from the
+origin (admission by space, not time).
 `loom.TrafficRecorder` measures throughput, depart delay, occupancy, speeds,
 minimum clearance, collisions and losses of separation; overlaps are detected
 at every physics step (`detect_overlaps: true`). The report compares the

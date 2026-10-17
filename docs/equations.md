@@ -153,9 +153,9 @@ Checked at decision boundaries; the mission is removed and the aircraft deactiva
 
 A lane with N_max = 0 or N_av = 0, or with v_max < v_min, is rejected. Example (M3 lane, 500 m, R = 0.2): N_max = 43, N_av = 34, s = 14.71 m, v_op = 6.65 m/s. Higher R means fewer aircraft at a higher speed (R = 0.5: 21 at 10.3 m/s).
 
-**Admission.**
-- headway h = s / v_op (entries spread the available aircraft uniformly at the operating speed); entry is blocked while now < t_last_entry + h − 1e-9 s;
-- entry check: every active aircraft is at least slot(v_min) from the lane origin, centre to centre;
+**Admission by space** (decision F5, 2026-10-17):
+- the next aircraft in the queue enters when every active aircraft is at least the design spacing **s = L/N_av** from the lane origin, centre to centre (`admission_spacing`, `entry_clear`); since N_av ≤ N_max, s ≥ slot(v_min);
+- there is no time headway; s/v_op (design headway) and v_op/s (design flow) are reference values only;
 - admitted aircraft start at the corridor origin at v_min.
 
 **Metrics.**
@@ -164,7 +164,7 @@ A lane with N_max = 0 or N_av = 0, or with v_max < v_min, is rejected. Example (
 - **mean travel speed:** Σ (L − s_first) / Σ (t_removed − t_first), from the mission's first sample to its removal boundary; the distance is to the arrival line, not the path flown;
 - entry and completion times are stamped at the decision boundary where the mission starts or is removed.
 
-**Analytical baselines used in M3:** N_max, N_av, s, v_op; entry capacity 3600/h (and with h rounded up to decision boundaries); the flow peak 3600·v\*/slot(v\*) with v\* = max(√(4rb), v_min).
+**Analytical baselines used in M3:** N_max, N_av, s, v_op; the design flow 3600·v_op/s; the flow peak 3600·v\*/slot(v\*) with v\* = max(√(4rb), v_min).
 
 ## 12. Relation to the legacy equations
 
@@ -176,7 +176,7 @@ A lane with N_max = 0 or N_av = 0, or with v_max < v_min, is rejected. Example (
 | Eq. 2, persistent bound v_min ≤ v ≤ v_max | **not enforced.** Aircraft: only ‖v‖ ≤ v_max (§3). References: v ∈ [0, v_max] (§8); v_min appears only in v_ref (§6), at the destination (§9) and at admission (§11). |
 | Eq. 3, d(v) | **extended** into the slot: + both radii, speed floored at v_min (§7) |
 | Eq. 4–5, β | **removed from the gap.** The reserve R now applies to the count of aircraft (N_av, §11), as the reserve η of SkyCorridor |
-| Eq. 6, headway h(v) | **replaced** by h = s/v_op from the lane capacity (§11) |
+| Eq. 6, headway h(v) | **replaced**: admission is by space (the origin clear by s = L/N_av, §11); s/v_op is only a design value |
 | Eq. 7–9, v_ref(x) | **unchanged** form; the cruise cap is the derived v_op (§6) |
 | Eq. 10–13, IDM | **changed** desired gap: s* = slot(v) + closing term (§7) |
 | collision guard: g ≤ 0 → a = −b_max | **replaced** by stopping at the floor (§9) |
