@@ -1,5 +1,7 @@
 # Flight Dynamics Equations
 
+> **Historical (superseded 2026-10-17).** The current equations are in `docs/equations.md`; its §12 lists what changed (notably: the persistent bound v_min ≤ v is not enforced, and the g ≤ 0 guard was replaced by `InfeasibleSeparation`). File paths below refer to the old code.
+
 ## Status
 Recovered and frozen in Slice 4. Primary source: the research proposal
 `references/raw/research_proposal/02.09.2026 - davi.aragao - research

@@ -8,7 +8,6 @@ license = { file = "LICENSE" }
 dependencies = [
     "numpy>=2.5.3",
     "pyyaml>=6.0",
-    "reed-sync",
     "scipy>=1.18.1",
 ]
 
@@ -21,9 +20,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/loom"]
-
-[tool.uv.sources]
-reed-sync = { git = "https://github.com/aam-cloudsky/Reed.git" }
 
 [dependency-groups]
 dev = [
@@ -69,11 +65,3 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 no_implicit_optional = true
 strict_equality = true
-
-# `reed` (Loom's Reed dependency, Slice 8) ships no type stubs and no
-# py.typed marker -- the standard mypy remedy for an untyped third-party
-# dependency (https://mypy.readthedocs.io/en/stable/running_mypy.html
-# #missing-imports), not a Loom-specific exclusion.
-[[tool.mypy.overrides]]
-module = "reed.*"
-ignore_missing_imports = true

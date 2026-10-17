@@ -1,6 +1,6 @@
 # Loom — Simulation Architecture
 
-**Status:** adopted (October 2026). **Implemented for X1** on branch `x1-simulation-core`; implementation notes and the X1 result are in §12.2.
+**Status:** current — adopted (October 2026) and **implemented** on branch `x1-simulation-core`. Implementation history, experiment criteria and results are in §12. Status of every other document: `docs/README.md`.
 **Scope:** the simulation core: aircraft, references, lanes, corridors, missions, and the time-stepping loop. Reed and any graph orchestration are **out of scope** (§11).
 
 ---
@@ -12,7 +12,7 @@ Loom simulates aircraft flying structured corridors (UAM).
 - A **pilot** commands the aircraft to track its reference while avoiding neighbors.
 - Non-compliant aircraft fly under the same physics without a reference, and appear to lanes as obstacles.
 
-This document fixes *who exists, who knows whom, who writes what, and in which order things happen*. Equations live in `docs/legacy/flight_dynamics_docs/equations.md` (kept; the rest of that folder describes the superseded design).
+This document fixes *who exists, who knows whom, who writes what, and in which order things happen*. Equations live in `docs/equations.md`, which also maps each equation to its function and lists what changed from the legacy equations.
 
 ### 1.1 Role of Loom in the ecosystem
 
@@ -357,9 +357,15 @@ examples/                           consumers of the public API (see examples/RE
 
 ---
 
-## 12. Migration from the current code
+## 12. Implementation history and experiments
 
-| Current | Target |
+This section is historical up to §12.2 and records evidence from §12.1 on.
+
+**Two kinds of evidence (do not confuse them).** The test suite (`pytest`) checks that the code does what it specifies: contracts, invariants, formulas against hand-computed values, determinism, and that each experiment *runs and reports* its criteria. It does **not** require the experiments to pass. Whether the model meets an experiment's criteria (§12.1, §12.3, §12.4) is a separate result, recorded below. A green test suite is therefore verification of the implementation, not validation of the model.
+
+### Migration from the previous code (completed)
+
+| Previous | Now |
 |---|---|
 | aircraft list derived from `lane.formation.references` | `AircraftRegistry` |
 | `ReferenceParticle.aircraft` | removed; `Mission` |
@@ -371,7 +377,7 @@ examples/                           consumers of the public API (see examples/RE
 | free rider in the example | a non-compliant pilot on a registered aircraft |
 | `aircraft.py` ↔ `pilot/base.py` import cycle | fixed with a `TYPE_CHECKING` import |
 
-**Order of work:**
+**Order followed** (all done; results in §12.2–§12.5):
 1. Implement what experiment X1 needs:
    - registry, mission, corridor;
    - `start_mission` / `complete_mission`;
@@ -403,7 +409,7 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 - **Also reported, without pass/fail:** the e_p(t) and e_v(t) series, settling time, and sensitivity to dt.
 - **The cruise tolerances are a convention, not derived values** (accepted by Davi). They are fixed now so they cannot be tuned after seeing the result.
 
-### 12.2 Implementation status (2026-10-16)
+### 12.2 Implementation status (updated 2026-10-17)
 
 | Commit | Content |
 |---|---|
@@ -415,6 +421,9 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 | `05f4594` | YAML world configuration (`loom.config`) |
 | `b98e274` | X1 analysis (`docs/analysis/x1_compliant_pilot.md`); X2; X3 with derived obstacles, `InfeasibleSeparation` and the ballistic option |
 | `248b014` | M3/M4: origin admission queue, traffic metrics, overlap detection, `examples/m3_flow` |
+| `77c7380` | documentation of X2, X3, M3/M4 |
+| `720e1df` | metric fixes from the external review (2026-10-17): completion stamped at the removal boundary, global minimum clearance, per-mission travel distance |
+| `78d452a` | documentation review (2026-10-17): `docs/README.md` (status of every document), `docs/equations.md`, `reed-sync` removed, `aircraft_motion` docs moved to `docs/legacy/` |
 
 **Behaviour preservation.** A golden master captured at `43c2199` (n = 1 and 5 aircraft, 60 s, every physics step) is reproduced **bit-identically** by the new implementation, at node level and through the full loop. The IDM, APF, kinematics and dynamics formulas are unchanged.
 
@@ -432,7 +441,7 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
   - Any other section (for example `experiment`) is returned untouched for the consumer.
   - Validation is strict: unknown or missing keys and invalid values raise `ConfigError` naming the entry.
   - The X1 world built from `examples/x1/x1.yaml` is bit-identical to the code-built one.
-  - Dependency added: `pyyaml` (`types-PyYAML` for mypy). `uv.lock` must be refreshed with `uv lock`.
+  - Dependency added: `pyyaml` (`types-PyYAML` for mypy). The `reed-sync` dependency was removed on 2026-10-17 and `uv lock` was run (`uv.lock` is ignored by git in this repository).
 
 **X1 result** (`examples/x1/run.py`; metrics recomputed independently, all values identical):
 
@@ -496,7 +505,7 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
   - headway from SkyCorridor: h_adm(R) = d(v_min)/v_min/(1 − R), with d(v) = v·t_react + v²/(2b);
   - spatial entry check, as at SUMO insertion: no active aircraft closer to the lane origin than d(v_min) + both radii;
   - `OriginQueue` (FIFO), retried at every decision boundary through `admit`; `AdmissionRecord.depart_delay` as SUMO's `departDelay`.
-- **Metrics (FR-E1, FR-E5)**, `metrics.py`: `TrafficRecorder` samples at decision boundaries (throughput, traversal time, mean travel and instant speed, minimum clearance, arrivals, occupancy). Safety definitions: *collision* = surface clearance < 0; *loss of separation* = consecutive aircraft (by progress) whose longitudinal surface gap is below the follower's d(v).
+- **Metrics (FR-E1, FR-E5)**, `metrics.py`: `TrafficRecorder` samples at the end of every decision interval (throughput, traversal time, mean travel and instant speed, minimum clearance, arrivals, occupancy). Entry and completion are stamped at the boundary where the mission starts or is removed; the minimum clearance is over all pairs; the mean travel speed is total distance over total time, per mission (definitions: `docs/equations.md` §11). These three points were corrected in `720e1df` after an external review; re-running M3 changed only the mean travel speed (+0.3 %) and the traversal times (−1/15 s), not the table below. Safety definitions: *collision* = surface clearance < 0; *loss of separation* = consecutive aircraft (by progress) whose longitudinal surface gap is below the follower's d(v).
 - **Overlap detection (FR-W5, detect only)**: `SimulationConfig.detect_overlaps` records an `Overlap` for every overlapping pair at every physics step in `Simulation.overlaps`; the run continues.
 - Demand (Poisson arrivals) is a consumer policy (`examples/m3_flow/run.py`).
 
@@ -532,6 +541,8 @@ Analytical baselines (FR-E3): admission capacity 1/h_adm = 1998 /h (1929 /h roun
 7. Completion when the aircraft arrives before its reference: confirm the reading of the completion criterion (§12.2).
 8. **S-02:** the pilot's interaction distance (55.3 m) exceeds the formation spacing (43.6 m), so compliant aircraft repel each other at nominal spacing (§12.3).
 9. **Corridor saturation (§12.5):** measured capacity ≈ 900 /h, limited by the slow departure from the origin. Is this the intended behavior of the entry rule, or should entry depend on references instead of aircraft?
+10. **Write discipline is a convention.** Domain objects are mutable and shared; the one-writer rule (§7) is not enforced. An observer or dispatch policy *can* mutate state it should only read. Enforcement (read-only views, copies) would cost performance and is not done.
+11. **Compliant by configuration vs compliant by observation.** `CompliantPilot` names the intended behavior, not the outcome: a compliant aircraft can still leave its lane or lag its reference. Conformance should be measured on trajectories (rules, tolerances, durations), separately from the pilot type. Not yet implemented.
 
 ---
 

@@ -35,6 +35,11 @@ seeing results turns a test into a fit.
 | `x3/` | Does a reference stop behind a hovering aircraft? | fail (no standstill term in the IDM gap) |
 | `m3_flow/` | How much traffic does the corridor carry? | measurement: saturates near 900 aircraft/h |
 
+**Tests and results are different evidence.** `tests/test_examples.py` checks
+that each example runs and reports its criteria; it passes whether the
+criteria pass or fail. The results in this table come from running the
+examples, not from the test suite.
+
 ## `x1/` — one aircraft follows its reference
 
 The first experiment of the simulation core (`docs/architecture.md` §12.1).
