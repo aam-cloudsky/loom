@@ -121,14 +121,15 @@ def test_entry_is_blocked_while_the_origin_is_occupied() -> None:
         assert entry_clear(other_sim, other_sim.corridors[0].lanes[0], plane) is clear
 
 
-def test_recorder_counts_losses_of_separation_and_clearance() -> None:
+def test_recorder_counts_formation_losses_of_separation_and_clearance() -> None:
     sim = simulation()
     leader, follower = aircraft("lead"), aircraft("follow")
     start_mission(sim.registry, sim.missions, leader, sim.corridors[0], 105.0, 10.0)
     start_mission(sim.registry, sim.missions, follower, sim.corridors[0], 100.0, 10.0)
     recorder = TrafficRecorder(sim)
     recorder.on_interval(sim)
-    assert recorder.losses_of_separation == 1  # gap 5 m < slot(10 m/s) = 23.0 m
+    assert recorder.formation_losses_of_separation == 1  # 5 m < slot(10 m/s)
+    assert recorder.airspace_losses_of_separation == 1  # clearance 0.84 m
     assert recorder.collisions == 0
     assert recorder.min_clearance == pytest.approx(5.0 - 2 * 2.08)
     summary = recorder.summary()
@@ -283,3 +284,48 @@ def test_admission_caps_occupancy_at_available_aircraft() -> None:
     assert lane_has_capacity(lane, plane)
     assert [m.aircraft.id for m in admit(sim, queue)] == ["next"]
     assert lane_occupancy(lane) == available
+
+
+FLOOR_CLEARANCE = 5.0 * 1.0 + 25.0 / (2.0 * A_MAX)  # v_min t_react + v_min^2/2b
+
+
+@pytest.mark.parametrize(
+    ("clearance", "loss", "collision"),
+    [
+        (FLOOR_CLEARANCE + 0.01, 0, 0),  # outside the minimum: no loss
+        (FLOOR_CLEARANCE - 0.01, 1, 0),  # inside the minimum, no contact
+        (-0.5, 1, 1),  # body overlap: a collision is also a loss
+    ],
+)
+def test_airspace_loss_of_separation_covers_aircraft_without_mission(
+    clearance: float, loss: int, collision: int
+) -> None:
+    """A3: c_ij < c_min over all active pairs, including non-cooperative ones."""
+
+    sim = simulation()
+    plane = aircraft("coop")
+    start_mission(sim.registry, sim.missions, plane, sim.corridors[0], 100.0, 0.0)
+    hover = aircraft("hover", pilot=HoverPilot())
+    x = 100.0 + 2 * 2.08 + clearance
+    activate(sim.registry, hover, Position(vec(x)), Velocity(vec(0.0)))
+    recorder = TrafficRecorder(sim)
+    recorder.on_interval(sim)
+    assert recorder.separation_minimum == pytest.approx(FLOOR_CLEARANCE)
+    assert recorder.airspace_losses_of_separation == loss
+    assert recorder.collisions == collision
+    assert recorder.formation_losses_of_separation == 0  # one formation member
+
+
+def test_airspace_loss_of_separation_counts_two_cooperative_formations() -> None:
+    """A3: pairs of different formations count (e.g. opposite lanes)."""
+
+    sim = simulation()
+    first = aircraft("first")
+    start_mission(sim.registry, sim.missions, first, sim.corridors[0], 100.0, 0.0)
+    other = aircraft("other", pilot=HoverPilot())
+    side = vec(100.0) + np.array([0.0, 2 * 2.08 + 1.0, 0.0])  # 1 m beside it
+    activate(sim.registry, other, Position(side), Velocity(vec(0.0)))
+    recorder = TrafficRecorder(sim, separation_minimum=2.0)  # a policy value
+    recorder.on_interval(sim)
+    assert recorder.airspace_losses_of_separation == 1
+    assert recorder.summary()["separation_minimum_m"] == 2.0

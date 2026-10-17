@@ -145,8 +145,8 @@ def report(base: dict[str, float], levels: list[dict[str, Any]]) -> str:
         "| demand /h | throughput /h | mean depart delay (s) | still queued "
         "| mean occupancy | mean travel speed (m/s) | min clearance (m) "
         "| collisions (samples) | overlaps (steps) "
-        "| losses of separation (samples) |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| formation LoS (samples) | airspace LoS (samples) |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in levels:
         lines.append(
@@ -163,7 +163,8 @@ def report(base: dict[str, float], levels: list[dict[str, Any]]) -> str:
                     "min_clearance_m",
                     "collisions",
                     "overlap_events",
-                    "losses_of_separation",
+                    "formation_losses_of_separation",
+                    "airspace_losses_of_separation",
                 )
             )
             + " |"

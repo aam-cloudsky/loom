@@ -20,10 +20,24 @@ Safety definitions (FR-E5), used by every metric:
   on (``Simulation.overlaps``, FR-W5);
 * **minimum clearance**: the smallest surface-to-surface clearance between
   any two active aircraft over all samples (all pairs, no cut-off);
-* **loss of separation**: two consecutive aircraft of the same corridor
-  (ordered by progress) whose longitudinal centre-to-centre gap is below the
-  follower's separation slot, slot(v) = r_f + r_l + v_e t_react + v_e^2 / 2b
-  with v_e = max(v, v_min) (``models/separation.py``; no reserve).
+* **formation loss of separation** (operational): two consecutive aircraft
+  of the same lane formation (missions ordered by progress) whose
+  longitudinal centre-to-centre gap is below the follower's separation slot,
+  slot(v) = r_f + r_l + v_e t_react + v_e^2 / 2b with v_e = max(v, v_min)
+  (``models/separation.py``; no reserve);
+* **airspace loss of separation** (physical, decision A3): any two active
+  aircraft, with or without a mission, in any lane or none, whose surface
+  clearance c_ij = |p_i - p_j| - r_i - r_j is below the separation minimum
+  c_min. By default c_min is the floor clearance of the fleet,
+  v_min t_react + v_min^2 / 2b with the smallest lane v_min of the
+  simulation: slot(v_min) without the bodies, the closest two aircraft of a
+  formation are meant to be. A policy value can be set instead
+  (``separation_minimum``). Collisions are included (c_ij < 0 < c_min).
+
+The three levels nest: collision (c < 0) is an airspace loss of separation
+(c < c_min); a formation loss of separation is an operational, speed-
+dependent breach between members of one formation and may happen with no
+physical loss (at speed the slot is larger than the floor).
 """
 
 from __future__ import annotations
@@ -34,7 +48,7 @@ from itertools import pairwise
 import numpy as np
 
 from loom.models.aircraft import Aircraft, AircraftId
-from loom.models.mission import lane_of
+from loom.models.mission import Mission, lane_of
 from loom.models.separation import slot
 from loom.simulation.simulation import Simulation
 
@@ -50,7 +64,9 @@ class TrafficRecorder:
     distance_to_arrival: dict[AircraftId, float] = field(default_factory=dict)
     min_clearance: float = np.inf
     collisions: int = 0
-    losses_of_separation: int = 0
+    formation_losses_of_separation: int = 0
+    airspace_losses_of_separation: int = 0
+    separation_minimum: float | None = None
     occupancy_samples: list[int] = field(default_factory=list)
     speed_samples: list[float] = field(default_factory=list)
     samples: int = 0
@@ -82,11 +98,18 @@ class TrafficRecorder:
         if clearances.size:
             self.collisions += int(np.count_nonzero(clearances < 0.0))
             self.min_clearance = min(self.min_clearance, float(clearances.min()))
+            minimum = self.airspace_separation_minimum(active)
+            self.airspace_losses_of_separation += int(
+                np.count_nonzero(clearances < minimum)
+            )
 
-        for corridor in sim.corridors:
+        formations: dict[int, list[Mission]] = {}
+        for mission in sim.missions.values():
+            formations.setdefault(id(lane_of(mission)), []).append(mission)
+        for members in formations.values():
+            corridor = members[0].corridor
             ordered = sorted(
-                (m for m in sim.missions.values() if m.corridor is corridor),
-                key=lambda m: corridor.progress(m.aircraft.position),
+                members, key=lambda m: corridor.progress(m.aircraft.position)
             )
             for follower, leader in pairwise(ordered):
                 f, lead = follower.aircraft, leader.aircraft
@@ -97,7 +120,25 @@ class TrafficRecorder:
                     speed, min_speed, f.t_react, f.b_max, f.radius, lead.radius
                 )
                 if gap < needed:
-                    self.losses_of_separation += 1
+                    self.formation_losses_of_separation += 1
+
+    def airspace_separation_minimum(self, active: list[Aircraft]) -> float:
+        """Return c_min (m, surface clearance) for the airspace metric (A3).
+
+        ``separation_minimum`` if set; otherwise the floor clearance
+        v_min t_react + v_min^2 / 2b of the (homogeneous, S13) fleet with the
+        smallest lane v_min of the simulation, fixed at the first sample.
+        """
+
+        if self.separation_minimum is None:
+            lanes = [lane for c in self.simulation.corridors for lane in c.lanes]
+            if not lanes:
+                raise ValueError("no lane: set TrafficRecorder.separation_minimum")
+            v_min = min(lane.min_speed for lane in lanes)
+            self.separation_minimum = max(
+                v_min * a.t_react + v_min * v_min / (2.0 * a.b_max) for a in active
+            )
+        return self.separation_minimum
 
     def summary(self, warmup: float = 0.0) -> dict[str, float | int | None]:
         """Return the FR-E1 metrics (arrivals counted after ``warmup`` s)."""
@@ -135,7 +176,9 @@ class TrafficRecorder:
             if np.isinf(self.min_clearance)
             else self.min_clearance,
             "collisions": self.collisions,
-            "losses_of_separation": self.losses_of_separation,
+            "formation_losses_of_separation": self.formation_losses_of_separation,
+            "airspace_losses_of_separation": self.airspace_losses_of_separation,
+            "separation_minimum_m": self.separation_minimum,
             "mean_occupancy": (
                 float(np.mean(self.occupancy_samples))
                 if self.occupancy_samples
