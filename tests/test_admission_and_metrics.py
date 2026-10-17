@@ -9,12 +9,16 @@ from helpers import A_MAX, aircraft, corridor, simulation, vec
 from loom import (
     Acceleration,
     Aircraft,
+    Corridor,
+    Formation,
+    Lane,
     Neighborhood,
     OriginQueue,
     Position,
     ReferenceParticle,
     Simulation,
     SimulationConfig,
+    Speed,
     TrafficRecorder,
     Velocity,
     activate,
@@ -128,12 +132,21 @@ def test_recorder_counts_collisions_and_arrivals() -> None:
     plane = aircraft("p")
     start_mission(sim.registry, sim.missions, plane, sim.corridors[0], 40.0, 10.0)
     recorder = TrafficRecorder(sim)
-    run(sim, 10.0, on_interval=recorder.on_interval)
+    removed_at: list[float] = []
+
+    def watch(s: Simulation) -> None:  # dispatch runs right after completions
+        if "p" not in s.missions and not removed_at:
+            removed_at.append(s.time)
+
+    run(sim, 10.0, dispatch=watch, on_interval=recorder.on_interval)
     assert "p" in recorder.completed
+    # stamped at the boundary where the mission was removed, not one later
+    assert recorder.completed["p"] == pytest.approx(removed_at[0], abs=1e-12)
+    assert recorder.entered["p"] == 0.0
     summary = recorder.summary()
     assert summary["arrivals"] == 1
     assert summary["throughput_per_hour"] == pytest.approx(3600.0 / sim.time)
-    assert summary["mean_traversal_time_s"] is not None
+    assert summary["mean_traversal_time_s"] == pytest.approx(removed_at[0])
 
     crowded = simulation()
     for name, x in (("x", 300.0), ("y", 303.0)):
@@ -170,3 +183,67 @@ def test_overlaps_are_detected_every_physics_step_when_enabled(detect: bool) -> 
     assert (event.first, event.second) == ("x", "y")
     assert event.clearance == pytest.approx(3.0 - 2 * 2.08)
     assert math.isclose(event.time, sim.config.physics_dt)
+
+
+def test_minimum_clearance_is_global_not_cut_off() -> None:
+    sim = simulation()
+    for name, x in (("x", 300.0), ("y", 380.0)):
+        activate(
+            sim.registry,
+            aircraft(name, pilot=HoverPilot()),
+            Position(vec(x)),
+            Velocity(vec(0.0)),
+        )
+    recorder = TrafficRecorder(sim)
+    recorder.on_interval(sim)
+    assert recorder.summary()["min_clearance_m"] == pytest.approx(80.0 - 2 * 2.08)
+    assert recorder.collisions == 0
+
+
+def test_travel_speed_uses_each_mission_corridor() -> None:
+    def make(y: float, length: float) -> Corridor:
+        lane = Lane(
+            origin=Position(vec(0.0, y)),
+            destiny=Position(vec(length, y)),
+            width=50.0,
+            min_speed=Speed(5.0),
+            capacity_reserved=0.2,
+            formation=Formation(),
+            cruise_speed=Speed(15.0),
+        )
+        return Corridor(
+            origin=Position(vec(0.0, y)),
+            destination=Position(vec(length, y)),
+            lanes=[lane],
+        )
+
+    short, long_ = make(0.0, 40.0), make(500.0, 120.0)
+    sim = Simulation(corridors=[short, long_], config=SimulationConfig())
+    start_mission(sim.registry, sim.missions, aircraft("s"), short, 0.0, 5.0)
+    start_mission(sim.registry, sim.missions, aircraft("l"), long_, 0.0, 5.0)
+    recorder = TrafficRecorder(sim)
+
+    # Independent oracle: first sample (time, progress) and removal boundary.
+    first: dict[str, tuple[float, float]] = {}
+    removed: dict[str, float] = {}
+
+    def watch(s: Simulation) -> None:
+        for name in ("s", "l"):
+            if name in first and name not in s.missions:
+                removed.setdefault(name, s.time)
+
+    def observe(s: Simulation) -> None:
+        recorder.on_interval(s)
+        for name, mission in s.missions.items():
+            first.setdefault(
+                name, (s.time, mission.corridor.progress(mission.aircraft.position))
+            )
+
+    run(sim, 40.0, dispatch=watch, on_interval=observe)
+    assert set(removed) == {"s", "l"}
+    lengths = {"s": 40.0, "l": 120.0}
+    distance = sum(lengths[n] - first[n][1] for n in removed)
+    duration = sum(removed[n] - first[n][0] for n in removed)
+    assert recorder.summary()["mean_travel_speed_mps"] == pytest.approx(
+        distance / duration, rel=1e-12
+    )

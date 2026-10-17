@@ -69,11 +69,13 @@ def simulate(
 
     started = time.perf_counter()
     while sim.time < max_duration and state["completion"] is None:
+        boundary = sim.time
         done = loom.decision_interval(sim, on_physics_step=observe)
         if any(m is mission for m in done):
-            # Completed at this decision boundary: the arrival happened during
-            # the previous interval; take the first recorded sample with s >= L.
-            state["completion"] = sim.time
+            # Removed at the boundary that opened this interval; the arrival
+            # itself happened during the previous interval, so the criterion
+            # uses the first recorded sample with s >= L.
+            state["completion"] = boundary
     wall = time.perf_counter() - started
 
     data = np.asarray(rows)

@@ -122,8 +122,9 @@ def run_case(config: loom.LoadedConfig, case: dict[str, Any]) -> dict[str, Any]:
 
     completed: dict[str, float] = {}
     while sim.time < float(settings["max_duration"]) and len(completed) < 2:
+        boundary = sim.time  # missions are removed at the opening boundary
         for mission in loom.decision_interval(sim, dispatch, observe_all):
-            completed[mission.aircraft.id] = sim.time
+            completed[mission.aircraft.id] = boundary
 
     data = np.asarray(rows)
     t, clearance, gap_a, gap_r, v_trail, elong_lead, elong_trail = data.T

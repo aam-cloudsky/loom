@@ -2,15 +2,24 @@
 
 ``TrafficRecorder`` is a read-only observer: pass ``recorder.on_interval`` to
 ``loom.run`` (or call it after every ``decision_interval``). It samples the
-state at decision boundaries and summarizes throughput, traversal time, mean
-speed, minimum separation, arrivals, safety events and lane occupancy.
+state at the end of every decision interval and summarizes throughput,
+traversal time, mean speed, minimum separation, arrivals, safety events and
+lane occupancy.
+
+Timing convention: ``on_interval`` runs at the end of an interval, while
+missions start (dispatch) and end (``complete_arrived``) at the boundary that
+*opens* the interval. Both events are therefore stamped with the opening
+boundary, ``sim.time - decision_dt``. This assumes ``on_interval`` is called
+once after every interval, as ``loom.run`` does.
 
 Safety definitions (FR-E5), used by every metric:
 
 * **collision**: surface-to-surface clearance between two aircraft < 0
-  (body overlap). The recorder counts it in its decision-boundary samples;
+  (body overlap). The recorder counts overlapping pairs in its samples;
   every physics step is checked when ``SimulationConfig.detect_overlaps`` is
   on (``Simulation.overlaps``, FR-W5);
+* **minimum clearance**: the smallest surface-to-surface clearance between
+  any two active aircraft over all samples (all pairs, no cut-off);
 * **loss of separation**: two consecutive aircraft of the same corridor
   (ordered by progress) whose longitudinal surface gap is below the bare
   physical separation d(v) = v t_react + v^2 / (2 b) of the follower.
@@ -24,7 +33,6 @@ from itertools import pairwise
 import numpy as np
 
 from loom.models.aircraft import Aircraft, AircraftId
-from loom.nodes.aircraft_motion.neighborhood import Neighborhood
 from loom.simulation.admission import separation
 from loom.simulation.simulation import Simulation
 
@@ -36,6 +44,8 @@ class TrafficRecorder:
     simulation: Simulation
     entered: dict[AircraftId, float] = field(default_factory=dict)
     completed: dict[AircraftId, float] = field(default_factory=dict)
+    entry_progress: dict[AircraftId, tuple[float, float]] = field(default_factory=dict)
+    distance_to_arrival: dict[AircraftId, float] = field(default_factory=dict)
     min_clearance: float = np.inf
     collisions: int = 0
     losses_of_separation: int = 0
@@ -45,11 +55,18 @@ class TrafficRecorder:
     _previous: set[AircraftId] = field(default_factory=set)
 
     def on_interval(self, sim: Simulation) -> None:
+        boundary = sim.time - sim.config.decision_dt
         current = set(sim.missions)
         for aircraft_id in current - self._previous:
-            self.entered.setdefault(aircraft_id, sim.time - sim.config.decision_dt)
+            self.entered.setdefault(aircraft_id, boundary)
+            mission = sim.missions[aircraft_id]
+            progress = mission.corridor.progress(mission.aircraft.position)
+            self.entry_progress.setdefault(aircraft_id, (sim.time, progress))
+            self.distance_to_arrival.setdefault(
+                aircraft_id, mission.corridor.length - progress
+            )
         for aircraft_id in self._previous - current:
-            self.completed.setdefault(aircraft_id, sim.time)
+            self.completed.setdefault(aircraft_id, boundary)
         self._previous = current
         self.samples += 1
 
@@ -59,18 +76,10 @@ class TrafficRecorder:
             float(np.linalg.norm(a.velocity)) for a in current_aircraft(sim)
         )
 
-        if len(active) >= 2:
-            neighborhood = Neighborhood(active)
-            for aircraft in active:
-                close = neighborhood.nearby(0.0, aircraft)
-                self.collisions += sum(1 for other in close if other.id > aircraft.id)
-                for other in neighborhood.nearby(50.0, aircraft):
-                    clearance = (
-                        float(np.linalg.norm(aircraft.position - other.position))
-                        - aircraft.radius
-                        - other.radius
-                    )
-                    self.min_clearance = min(self.min_clearance, clearance)
+        clearances = pairwise_clearances(active)
+        if clearances.size:
+            self.collisions += int(np.count_nonzero(clearances < 0.0))
+            self.min_clearance = min(self.min_clearance, float(clearances.min()))
 
         for corridor in sim.corridors:
             ordered = sorted(
@@ -100,14 +109,23 @@ class TrafficRecorder:
             for i in self.completed
             if i in self.entered
         ]
-        corridor_length = sim.corridors[0].length if sim.corridors else 0.0
+        # Space-mean travel speed: total distance / total time, over missions
+        # observed from their first sample to completion. Each mission uses
+        # its own corridor and its own progress at the first sample, so
+        # corridors of different lengths and mid-corridor starts are handled.
+        travelled = [
+            (self.distance_to_arrival[i], self.completed[i] - self.entry_progress[i][0])
+            for i in self.completed
+            if i in self.entry_progress
+        ]
+        total_time = sum(t for _, t in travelled)
         return {
             "simulated_s": sim.time,
             "arrivals": len(arrivals),
             "throughput_per_hour": len(arrivals) / window * 3600.0,
             "mean_traversal_time_s": float(np.mean(traversal)) if traversal else None,
             "mean_travel_speed_mps": (
-                corridor_length / float(np.mean(traversal)) if traversal else None
+                sum(d for d, _ in travelled) / total_time if total_time > 0 else None
             ),
             "mean_instant_speed_mps": (
                 float(np.mean(self.speed_samples)) if self.speed_samples else None
@@ -124,6 +142,22 @@ class TrafficRecorder:
             ),
             "max_occupancy": max(self.occupancy_samples, default=0),
         }
+
+
+def pairwise_clearances(aircraft: list[Aircraft]) -> np.ndarray:
+    """Surface-to-surface clearance of every unordered pair (FR-W4 formula).
+
+    Exact over all pairs (no distance cut-off), so the minimum is global.
+    Cost O(N^2) per sample, evaluated once per decision interval.
+    """
+
+    if len(aircraft) < 2:
+        return np.empty(0)
+    positions = np.asarray([a.position for a in aircraft], dtype=float)
+    radii = np.asarray([a.radius for a in aircraft], dtype=float)
+    i, j = np.triu_indices(len(aircraft), k=1)
+    distance = np.linalg.norm(positions[i] - positions[j], axis=1)
+    return distance - radii[i] - radii[j]
 
 
 def current_aircraft(sim: Simulation) -> list[Aircraft]:
