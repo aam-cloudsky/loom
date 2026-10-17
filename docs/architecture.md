@@ -423,7 +423,7 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 | `248b014` | M3/M4: origin admission queue, traffic metrics, overlap detection, `examples/m3_flow` |
 | `77c7380` | documentation of X2, X3, M3/M4 |
 | `720e1df` | metric fixes from the external review (2026-10-17): completion stamped at the removal boundary, global minimum clearance, per-mission travel distance |
-| `78d452a` | documentation review (2026-10-17): `docs/README.md` (status of every document), `docs/equations.md`, `reed-sync` removed, `aircraft_motion` docs moved to `docs/legacy/` |
+| `52d316c` | documentation review (2026-10-17): `docs/README.md` (status of every document), `docs/equations.md`, `reed-sync` removed, `aircraft_motion` docs moved to `docs/legacy/` |
 
 **Behaviour preservation.** A golden master captured at `43c2199` (n = 1 and 5 aircraft, 60 s, every physics step) is reproduced **bit-identically** by the new implementation, at node level and through the full loop. The IDM, APF, kinematics and dynamics formulas are unchanged.
 
