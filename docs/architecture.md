@@ -282,7 +282,7 @@ def decision_interval(scenario, simulation, registry, missions, corridors, cfg):
   - `ballistic`: ballistic update with a stopping rule, as in MovSim's `Vehicle.updatePositionAndSpeed`: advance = v·h + ½·a·h² if a·h ≥ −v, otherwise −v²/(2a); v ← clip(v + a·h, 0, v_max).
 
   The ballistic scheme gives the correct stopping position. It does not by itself guarantee stopping before the leader (X3, §12.4).
-- **The floor is never crossed (FR-R5, decisions S11 and S14).** A reference brakes (at most at b_max) to stop at slot(v_min) behind its leader; an update that would still end inside the floor stops at the floor, and a reference already inside it stays at rest. `InfeasibleSeparation` remains as a guard (reference at or past its leader) but cannot be reached in normal operation.
+- **The floor is never crossed (FR-R5, decisions S11 and S14).** A reference brakes (at most at b_max) to stop at slot(v_min) behind its leader; an update that would still end inside the floor stops at the floor, and a reference already inside it stays at rest. Floor intrusions (an obstacle appearing inside the floor) are recorded as `FloorIntrusion` events in `Simulation.floor_intrusions` (detect only); `InfeasibleSeparation` was removed.
 - **Methodology note.** BlueSky *selects* between autopilot and conflict-resolution commands. Loom's compliant pilot *sums* attraction and repulsion. Selection-based pilots and velocity-obstacle methods (ORCA/RVO2) are possible future comparisons.
 
 ---
@@ -643,12 +643,13 @@ With the stiffer pilot the jolt limit binds in 6–10 % of the steps in traffic,
 5. ~~Standstill distance~~ — **decided 2026-10-17** (§12.7): s0 = slot(v_min); references stop at the floor and wait. X3 passes.
 6. ~~X1 outcome~~ — **decided 2026-10-17** (§12.6): entry at v_min and a critically damped attraction with tracking length L. Open sub-question: the value of L (L = r makes compliant aircraft nearly rigid followers; a larger L lets avoidance deflect them).
 7. ~~Completion when the aircraft arrives before its reference~~ — **decided 2026-10-17**: success.
-8. **S-02:** the pilot's interaction distance (d_safe = 55.3 m, computed at v_max) far exceeds the formation spacing at v_op (≈ 10 m surface clearance): the repulsion is active most of the time in formations (§12.7). With L = r the deflection stays below the radius. Aligning d_safe with the slot is a future pilot decision.
-9. **Corridor saturation:** ≈ 1185 /h with the current model, 73 % of the designed entry capacity (§12.7), explained by the IDM equilibrium below v_op and by the entry spacing h·v_min < slot(v_min). Options: IDM free speed above v_op (e.g. v_max), or a headway that also respects the floor at entry, max(s/v_op, slot(v_min)/v_min). Decision for Davi.
+8. ~~S-02~~ — **decided 2026-10-17: keep as is.** Compliant aircraft of a formation repel each other (d_safe = 55.3 m vs ≈ 10 m surface spacing at v_op), deflection below the radius; Davi: each reacts to the others and deviates as needed.
+9. ~~Corridor saturation~~ — **decided 2026-10-17: accepted.** The designed capacity (L/N_av at v_op) is an optimistic estimate; the measured saturation (≈ 1185 /h, 73 %) is the model's answer, explained by the IDM equilibrium below v_op and the entry spacing h·v_min < slot(v_min) (§12.7). No change to the IDM or to the headway.
 10. **Write discipline is a convention.** Domain objects are mutable and shared; the one-writer rule (§7) is not enforced. An observer or dispatch policy *can* mutate state it should only read. Enforcement (read-only views, copies) would cost performance and is not done.
 11. **Compliant by configuration vs compliant by observation.** `CompliantPilot` names the intended behavior, not the outcome: a compliant aircraft can still leave its lane or lag its reference. Conformance should be measured on trajectories (rules, tolerances, durations), separately from the pilot type. Not yet implemented.
 12. ~~Jolt limit~~ — **decided 2026-10-17**: kept. j_max is to be justified as the aircraft's attitude response.
-13. **References cannot collide any more.** With the floor, `InfeasibleSeparation` is unreachable in normal operation; an obstacle appearing inside the floor freezes the reference instantly (Davi: "it stops and stays where it is"). Physical safety is measured on aircraft (collisions, overlaps). Remove the exception, or keep it as a guard?
+13. ~~InfeasibleSeparation~~ — **decided 2026-10-17:** replaced by `FloorIntrusion` events (detect only, one per onset). M3 at 2400 /h (150 s, 30 aircraft) and X3 record none.
+14. **Performance (NFR-1)** — profiled 2026-10-17 on the saturated M3 lane (30 aircraft, `references/.../profile_m3_saturated.txt`): reference motion takes 74 % of the time, and the leader search alone 57 % (O(N²) per physics step: every reference scans every candidate, projecting and checking lane membership each time). Aircraft motion 18 %, pilots 4 %, overlap detection 3 %. Proposed: a sorted leader search, O(N log N) per lane and step; to be approved.
 
 ---
 

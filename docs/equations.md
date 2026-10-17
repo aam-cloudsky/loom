@@ -100,6 +100,8 @@ v_min is a lane parameter; v_op is the lane's **operating speed**, derived from 
 - **No reserve in the gap.** The capacity reserve R enters only the count of aircraft (§11). (Until 2026-10-17 the gap was β·d(v), with β = 1/(1 − R), no bodies and no floor; that made s* → 0 as v → 0 and let references creep to an obstacle's centre, X3.)
 - Without a leader the interaction term is 0. A leader always has g > 0 (§9).
 
+**Reading s\* and g.** g is the distance the reference *has* to its leader; s\* is the distance it *wants* at its current speed. The term (s\*/g)² brakes when g < s\* and fades when g ≫ s\*. The term (v/v₀)⁴ fades the acceleration as v approaches the free speed v₀ = v_ref. In a steady column both terms must add to 1, so the column's gap is s\*(v)/√(1 − (v/v₀)⁴), larger than the slot and unbounded at v = v₀: an IDM column runs below v_op.
+
 Relation to the standard IDM (Treiber, Hennecke and Helbing 2000, [arXiv:cond-mat/0002177](https://arxiv.org/abs/cond-mat/0002177)): s0 + v·T is replaced by slot(v), which contains the bodies, the reaction distance and the braking distance, and is floored at v_min.
 
 **Equilibrium flow.** With equal speeds, q(v) = v / slot(v) has a maximum at v\* = √(2r·2b) ≈ 6.9 m/s (≈ 1630 aircraft/h for the default aircraft): the lane's physical capacity (fundamental diagram). The IDM's own equilibrium, with free speed v₀ = v_op, has a larger gap, slot(v)/√(1 − (v/v₀)⁴), and therefore a lower flow (≈ 1305 /h at most for the M3 lane).
@@ -125,7 +127,7 @@ The reference position is always put back on the lane axis: p_r = O_lane + x'·d
 
   (continuous limit √(2·b_max·(x_floor − x)), the same braking envelope as the destination in §6), and never below −b_max. The reference therefore brakes at most at b_max and stops at x_floor: it **brakes and waits**, and accelerates again by itself when the leader leaves.
 - **Floor backstop** (`_respect_floor`): if an update would still end inside the floor (an obstacle appearing inside it, where braking at b_max is not enough), the reference stops at the floor, moving no faster than the leader; a reference already inside the floor **stays where it is, at rest**. The lane's minimum separation is never violated by a reference.
-- **Infeasibility** (FR-R5): `InfeasibleSeparation` is kept as a guard (reference at or past its leader), but with the floor it cannot be reached in normal operation: references cannot collide. Physical collisions are measured on aircraft (§4, §11).
+- **Floor intrusions** (FR-R5, decided 2026-10-17): whenever a reference is, or would be, inside the floor by more than 1e-6 m (an obstacle appearing inside it), the event is **recorded, not raised**: `Simulation.floor_intrusions` holds one `FloorIntrusion(time, aircraft, leader, gap, floor)` per onset. References cannot collide; physical collisions are measured on aircraft (§4, §11). (`InfeasibleSeparation` was removed: with the floor it could no longer be reached.)
 - **Destination** (`_update_destinations`, FR-R6): a reference with x ≥ L is placed at the lane destination with velocity v_min·d and is no longer propagated. Held references are not leaders (open question 1).
 
 ## 10. Arrival and mission completion
