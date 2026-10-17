@@ -259,7 +259,7 @@ def _departure_result(
         },
         "_series": {
             "t": t,
-            "gap": gap,
+            "gap": np.where(present, gap, np.nan),  # no obstacle after it left
             "v_ref": v_ref,
             "clearance": clearance,
             "margin": gap * np.nan,
