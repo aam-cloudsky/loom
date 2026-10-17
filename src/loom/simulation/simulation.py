@@ -95,14 +95,17 @@ class Overlap:
 
 @dataclass(frozen=True)
 class FloorIntrusion:
-    """Onset of a floor intrusion (detect only; decision of 2026-10-17).
+    """Onset of a floor intrusion (detect only; decisions F3 and A2).
 
-    The reference of ``aircraft`` is, or would have been, inside the lane's
-    floor slot(v_min) behind ``leader`` (an obstacle aircraft, or the aircraft
-    whose reference leads). Typically an obstacle appearing closer than the
-    floor. The reference stops at the floor or stays where it is; the run
-    continues. ``gap`` is the centre gap the unconstrained update would have
-    reached; ``floor`` is slot(v_min). One event per onset (not per step).
+    The reference of ``aircraft`` is, or would have been, inside the floor of
+    ``leader``: the aircraft whose reference leads it, or any lane obstacle
+    with -(r_i + r_k) < g < slot(v_min) (ahead within the floor, level, or
+    behind with the bodies overlapping along the axis; the field keeps the
+    name ``leader``). Typically an obstacle appearing closer than the floor.
+    When the object is the leader the reference stops at the floor or stays
+    where it is; otherwise it keeps moving. The run continues. ``gap`` is the
+    centre gap the unconstrained update would have reached; ``floor`` is
+    slot(v_min). One event per onset and pair (not per step).
     """
 
     time: float

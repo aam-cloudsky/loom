@@ -166,3 +166,48 @@ def test_an_obstacle_appearing_inside_the_floor_is_recorded_once() -> None:
     assert event.gap < event.floor
     assert float(mission.reference.position[0]) == pytest.approx(x, abs=0.2)
     assert float(mission.reference.velocity[0]) == 0.0
+
+
+def _intrusions_with_obstacle_at(offset: float) -> list[object]:
+    """Intrusions of a resting reference at x = 100 m, obstacle at 100 + offset."""
+
+    lane = corridor(cruise=1e9).lanes[0]
+    reference = ReferenceParticle(
+        Position(vec(100.0)), Velocity(vec(0.0)), 20.0, A_MAX, A_MAX, 1.0, R
+    )
+    lane.formation.in_transit.append(reference)
+    obstacle = aircraft("obstacle", vec(100.0 + offset))
+    return list(reference_motion.advance(lane, [obstacle], DT))
+
+
+@pytest.mark.parametrize(
+    ("offset", "intrudes"),
+    [
+        (FLOOR + 0.01, False),  # ahead, outside the floor: the leader, no breach
+        (FLOOR - 0.5, True),  # ahead, inside the floor (the leader)
+        (0.0, True),  # level: never a leader, still an intrusion (A2)
+        (-2.0 * R + 0.01, True),  # behind, bodies overlapping along the axis
+        (-2.0 * R - 0.01, False),  # behind, bodies clear
+    ],
+)
+def test_intrusion_is_geometric_not_tied_to_the_leader(
+    offset: float, intrudes: bool
+) -> None:
+    """A2: -(r_i + r_k) < g < slot(v_min) is an intrusion, whoever leads."""
+
+    found = _intrusions_with_obstacle_at(offset)
+    assert bool(found) is intrudes
+
+
+def test_a_level_obstacle_is_recorded_once_and_the_reference_moves_on() -> None:
+    sim = simulation()
+    plane = aircraft("a")
+    mission = start_mission(sim.registry, sim.missions, plane, sim.corridors[0], 100.0)
+    run(sim, 2.0)
+    x = float(mission.reference.position[0])
+    level = aircraft("level", pilot=HoverPilot())
+    activate(sim.registry, level, Position(vec(x)), Velocity(vec(0.0)))
+    run(sim, 2.0)
+    assert [(e.aircraft, e.leader) for e in sim.floor_intrusions] == [("a", "level")]
+    assert sim.floor_intrusions[0].gap <= 0.0
+    assert float(mission.reference.position[0]) > x  # not its leader: not frozen

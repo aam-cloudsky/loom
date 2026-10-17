@@ -21,7 +21,7 @@ formation and remain at the destination until their associated
 aircraft arrive.
 """
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import pairwise
@@ -45,12 +45,23 @@ INTRUSION_TOLERANCE = 1e-6
 
 @dataclass(frozen=True, eq=False)
 class Intrusion:
-    """A reference that is, or would be, inside the floor behind its leader.
+    """A reference that is, or would be, inside the floor of another object.
 
-    Reported by ``LaneDynamics.advance`` (detect only, decision of
-    2026-10-17): the reference is still stopped at the floor or frozen where
-    it is, and the simulation continues. ``gap`` is the centre-to-centre gap
-    the unconstrained update would have reached; ``floor`` is slot(v_min).
+    Reported by ``LaneDynamics.advance`` (detect only, decisions F3 and A2).
+    The definition is geometric and does not depend on leader selection: with
+    g = x_k - x_i the centre gap along the lane axis from the reference i to
+    an object k (its leader, or any lane obstacle),
+
+        -(r_i + r_k) < g < slot(v_min)   (minus a 1e-6 m tolerance),
+
+    i.e. k is ahead within the floor, level with the reference, or behind it
+    with the bodies still overlapping along the axis. A reference never
+    selects a level or trailing object as its leader (the IDM needs g > 0),
+    but the intrusion is still recorded. The reference is stopped at the
+    floor or frozen where it is when k is its leader, and keeps moving
+    otherwise; the simulation continues. ``leader`` is the object k (the
+    field keeps its name). ``gap`` is the centre gap the unconstrained update
+    would have reached; ``floor`` is slot(v_min).
     """
 
     particle: ReferenceParticle
@@ -114,6 +125,10 @@ class LaneDynamics:
         states: list[tuple[Position, Velocity]] = []
         intrusions: list[Intrusion] = []
         leaders = cls._leaders(lane=lane, obstacles=obstacles)
+        ranked_obstacles = sorted(
+            (cls._longitudinal_position(particle=obstacle, lane=lane), index)
+            for index, obstacle in enumerate(obstacles)
+        )
 
         for particle, leader in zip(lane.formation.in_transit, leaders, strict=True):
             position = cls._longitudinal_position(
@@ -167,6 +182,16 @@ class LaneDynamics:
                 dt=dt,
             )
 
+            if ranked_obstacles:
+                intrusions += cls._obstacle_intrusions(
+                    particle=particle,
+                    lane=lane,
+                    leader=leader,
+                    reached=float(np.dot(next_position - lane.origin, lane.direction)),
+                    obstacles=obstacles,
+                    ranked=ranked_obstacles,
+                )
+
             if leader is not None:
                 floor_position = cls._floor_position(particle, lane, leader)
                 reached = float(np.dot(next_position - lane.origin, lane.direction))
@@ -197,6 +222,51 @@ class LaneDynamics:
             )
 
         return states, intrusions
+
+    @classmethod
+    def _obstacle_intrusions(
+        cls,
+        particle: ReferenceParticle,
+        lane: Lane,
+        leader: ReferenceParticle | Aircraft | None,
+        reached: float,
+        obstacles: Sequence[Aircraft],
+        ranked: list[tuple[float, int]],
+    ) -> list[Intrusion]:
+        """Floor intrusions by lane obstacles other than the leader (A2).
+
+        Geometric test -(r_i + r_k) < g < slot(v_min) - tolerance on the gap
+        g = x_k - reached (see ``Intrusion``); the leader is handled by the
+        floor logic of ``_next_particle_states``. ``ranked`` holds the
+        obstacles' axis positions, sorted, with their indices.
+        """
+
+        reach = max(obstacle.radius for obstacle in obstacles)
+        positions = [position for position, _ in ranked]
+        first = bisect_left(positions, reached - particle.radius - reach)
+        found: list[Intrusion] = []
+        for position, index in ranked[first:]:
+            obstacle = obstacles[index]
+            floor = slot(
+                0.0,
+                lane.min_speed,
+                particle.t_react,
+                particle.b_max,
+                particle.radius,
+                obstacle.radius,
+            )
+            gap = position - reached
+            if gap >= floor + 2.0 * reach:
+                break
+            if obstacle is leader:
+                continue
+            if -(particle.radius + obstacle.radius) < gap < (
+                floor - INTRUSION_TOLERANCE
+            ):
+                found.append(
+                    Intrusion(particle=particle, leader=obstacle, gap=gap, floor=floor)
+                )
+        return found
 
     @classmethod
     def _floor_position(
