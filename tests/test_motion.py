@@ -127,13 +127,13 @@ def test_obstacle_is_a_leader_and_is_not_moved() -> None:
     c = corridor()
     lane = c.lanes[0]
     reference = ReferenceParticle(
-        Position(vec(100.0)), Velocity(vec(15.0)), 20.0, A_MAX, A_MAX, 1.0
+        Position(vec(100.0)), Velocity(vec(15.0)), 20.0, A_MAX, A_MAX, 1.0, 2.08
     )
     lane.formation.in_transit.append(reference)
     obstacle = aircraft("obstacle", vec(200.0), vec(0.0))
     before = obstacle.position.copy()
     free = ReferenceParticle(
-        Position(vec(100.0)), Velocity(vec(15.0)), 20.0, A_MAX, A_MAX, 1.0
+        Position(vec(100.0)), Velocity(vec(15.0)), 20.0, A_MAX, A_MAX, 1.0, 2.08
     )
     free_lane = corridor().lanes[0]
     free_lane.formation.in_transit.append(free)
@@ -146,7 +146,7 @@ def test_obstacle_is_a_leader_and_is_not_moved() -> None:
 
 def test_lane_cruise_speed_caps_reference_speed() -> None:
     reference = ReferenceParticle(
-        Position(vec(1000.0)), Velocity(vec(15.0)), 20.0, A_MAX, A_MAX, 1.0
+        Position(vec(1000.0)), Velocity(vec(15.0)), 20.0, A_MAX, A_MAX, 1.0, 2.08
     )
     capped = corridor(cruise=15.0).lanes[0]
     assert (
@@ -166,7 +166,7 @@ def test_reference_reaching_destination_is_held() -> None:
     c = corridor(length=200.0)
     lane = c.lanes[0]
     reference = ReferenceParticle(
-        Position(vec(199.0)), Velocity(vec(5.0)), 20.0, A_MAX, A_MAX, 1.0
+        Position(vec(199.0)), Velocity(vec(5.0)), 20.0, A_MAX, A_MAX, 1.0, 2.08
     )
     lane.formation.in_transit.append(reference)
     for _ in range(240):

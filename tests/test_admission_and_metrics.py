@@ -27,7 +27,7 @@ from loom import (
     decision_interval,
     entry_clear,
     run,
-    separation,
+    slot,
     start_mission,
 )
 
@@ -44,13 +44,17 @@ class HoverPilot:
         return Acceleration(np.zeros(3))
 
 
-def test_separation_and_admission_headway_follow_skycorridor() -> None:
-    assert separation(10.0, 1.0, 5.0) == pytest.approx(10.0 + 100.0 / 10.0)
-    assert separation(10.0, 1.0, 5.0, buffer=2.0) == pytest.approx(22.0)
-    lane = corridor().lanes[0]  # v_min 5, R 0.2
+def test_admission_headway_spreads_the_available_capacity() -> None:
+    lane = corridor().lanes[0]  # 2000 m, v_min 5, R 0.2
     plane = aircraft("a")
-    d = 5.0 * 1.0 + 25.0 / (2.0 * A_MAX)
-    assert admission_headway(lane, plane) == pytest.approx(d / 5.0 / 0.8)
+    floor_slot = 2 * 2.08 + 5.0 * 1.0 + 25.0 / (2.0 * A_MAX)
+    n_max = math.floor(2000.0 / floor_slot)  # 175
+    n_av = math.floor(0.8 * n_max)  # 140
+    spacing = 2000.0 / n_av
+    free = spacing - 2 * 2.08
+    v_op = A_MAX * (-1.0 + math.sqrt(1.0 + 2.0 * free / A_MAX))
+    assert (n_max, n_av) == (175, 140)
+    assert admission_headway(lane, plane) == pytest.approx(spacing / v_op, rel=1e-12)
 
 
 def test_admission_needs_a_positive_entry_speed() -> None:
@@ -100,16 +104,17 @@ def test_entry_is_blocked_while_the_origin_is_occupied() -> None:
     assert len(queue) == 1
     assert plane not in sim.registry.active()
 
-    far = simulation()
-    other = aircraft("far", pilot=HoverPilot())
-    needed = separation(lane.min_speed, plane.t_react, plane.b_max)
-    activate(
-        far.registry,
-        other,
-        Position(vec(needed + 2 * 2.08 + 0.01)),
-        Velocity(vec(0.0)),
-    )
-    assert entry_clear(far, far.corridors[0].lanes[0], plane)
+    needed = slot(5.0, 5.0, plane.t_react, plane.b_max, 2.08, 2.08)  # centres
+    for offset, clear in ((-0.01, False), (0.01, True)):
+        other_sim = simulation()
+        other = aircraft("other", pilot=HoverPilot())
+        activate(
+            other_sim.registry,
+            other,
+            Position(vec(needed + offset)),
+            Velocity(vec(0.0)),
+        )
+        assert entry_clear(other_sim, other_sim.corridors[0].lanes[0], plane) is clear
 
 
 def test_recorder_counts_losses_of_separation_and_clearance() -> None:
@@ -119,7 +124,7 @@ def test_recorder_counts_losses_of_separation_and_clearance() -> None:
     start_mission(sim.registry, sim.missions, follower, sim.corridors[0], 100.0, 10.0)
     recorder = TrafficRecorder(sim)
     recorder.on_interval(sim)
-    assert recorder.losses_of_separation == 1  # gap 0.84 m < d(10 m/s)
+    assert recorder.losses_of_separation == 1  # gap 5 m < slot(10 m/s) = 23.0 m
     assert recorder.collisions == 0
     assert recorder.min_clearance == pytest.approx(5.0 - 2 * 2.08)
     summary = recorder.summary()
@@ -209,7 +214,7 @@ def test_travel_speed_uses_each_mission_corridor() -> None:
             min_speed=Speed(5.0),
             capacity_reserved=0.2,
             formation=Formation(),
-            cruise_speed=Speed(15.0),
+            operating_speed=Speed(15.0),
         )
         return Corridor(
             origin=Position(vec(0.0, y)),

@@ -131,6 +131,7 @@ def start_mission(
         a_max=aircraft.a_max,
         b_max=aircraft.b_max,
         t_react=aircraft.t_react,
+        radius=aircraft.radius,
     )
 
     lane.formation.in_transit.append(reference)

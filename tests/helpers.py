@@ -55,7 +55,7 @@ def lane(length: float = 2000.0, cruise: float = 15.0) -> Lane:
         min_speed=Speed(5.0),
         capacity_reserved=0.2,
         formation=Formation(),
-        cruise_speed=Speed(cruise),
+        operating_speed=Speed(cruise),
     )
 
 

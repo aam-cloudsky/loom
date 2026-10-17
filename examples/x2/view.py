@@ -24,15 +24,17 @@ def make_builder(config: loom.LoadedConfig, case_name: str) -> viewer.Builder:
     def build() -> tuple[loom.Simulation, loom.DispatchPolicy | None]:
         sim, corridors = loom.build_simulation(config.world)
         corridor = corridors[settings["corridor"]]
-        planes = [
-            loom.make_aircraft(config.world, settings["aircraft_type"], name)
-            for name in ("lead", "trail")
-        ]
+        planes = [loom.make_aircraft(config.world, name) for name in ("lead", "trail")]
         if case["start"] == "desired_gap":
             lane = corridor.lanes[0]
-            v, plane = float(case["speed"]), planes[0]
-            gap = (v * plane.t_react + v**2 / (2 * plane.b_max)) / (
-                1 - lane.capacity_reserved
+            v, plane = float(case.get("speed", lane.operating_speed)), planes[0]
+            gap = loom.slot(
+                v,
+                lane.min_speed,
+                plane.t_react,
+                plane.b_max,
+                plane.radius,
+                plane.radius,
             )
             lead = float(case["leader_progress"])
             for p, s in zip(planes, (lead, lead - gap), strict=True):

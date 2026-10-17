@@ -45,9 +45,7 @@ def build(
         world = dataclasses.replace(world, simulation=settings)
     sim, corridors = loom.build_simulation(world)
     settings_exp = experiment(config)
-    plane = loom.make_aircraft(
-        world, settings_exp["aircraft_type"], settings_exp["aircraft_id"]
-    )
+    plane = loom.make_aircraft(world, settings_exp["aircraft_id"])
     mission = loom.start_mission(
         sim.registry, sim.missions, plane, corridors[settings_exp["corridor"]]
     )

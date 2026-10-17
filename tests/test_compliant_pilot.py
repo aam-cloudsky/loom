@@ -26,6 +26,7 @@ def reference(position: np.ndarray, velocity: np.ndarray) -> ReferenceParticle:
         a_max=A_MAX,
         b_max=A_MAX,
         t_react=1.0,
+        radius=2.08,
     )
 
 

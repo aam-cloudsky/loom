@@ -25,6 +25,7 @@ def particle(x: float = 0.0) -> ReferenceParticle:
         a_max=5.0,
         b_max=5.0,
         t_react=1.0,
+        radius=2.08,
     )
 
 

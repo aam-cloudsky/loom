@@ -8,15 +8,14 @@ world:
     physics_dt: 1/240
     check_invariants: true
 
-  aircraft_types:
-    uav:
-      radius: 2.08
-      v_max: 20.0
-      a_max: &a_max 5.6618720173484425   # g * tan(30 deg)
-      b_max: *a_max
-      j_max: 20.0
-      t_react: 1.0
-      pilot: compliant
+  aircraft:                    # the single aircraft profile (homogeneous fleet)
+    radius: 2.08
+    v_max: 20.0
+    a_max: &a_max 5.6618720173484425   # g * tan(30 deg)
+    b_max: *a_max
+    j_max: 20.0
+    t_react: 1.0
+    pilot: compliant
 
   corridors:
     main:
@@ -25,12 +24,10 @@ world:
       lanes:
         - width: 50.0
           min_speed: 5.0
-          cruise_speed: 15.0
           capacity_reserved: 0.2
 
 experiment:
   corridor: main
-  aircraft_type: uav
   headway: 12.0        # s between dispatches (consumer policy)
   count: 12            # aircraft dispatched in total
   viewer_speed: 8.0    # simulated seconds per real second at start

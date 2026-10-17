@@ -35,7 +35,7 @@ import loom
 config = loom.config.load("examples/x1/x1.yaml")      # reads the `world` section
 sim, corridors = loom.build_simulation(config.world)
 corridor = corridors["main"]
-aircraft = loom.make_aircraft(config.world, "uav", "uav-1")
+aircraft = loom.make_aircraft(config.world, "uav-1")  # the single aircraft profile
 mission = loom.start_mission(sim.registry, sim.missions, aircraft, corridor)
 
 for _ in range(6):
@@ -50,15 +50,15 @@ for _ in range(6):
 Output:
 
 ```text
-t= 2.0 s  progress=  14.7 m  speed=10.92 m/s  aircraft ahead of reference by -1.025 m
-t= 4.0 s  progress=  42.2 m  speed=15.18 m/s  aircraft ahead of reference by -0.653 m
-t= 6.0 s  progress=  72.5 m  speed=15.10 m/s  aircraft ahead of reference by -0.103 m
-t= 8.0 s  progress= 102.6 m  speed=15.01 m/s  aircraft ahead of reference by -0.010 m
-t=10.0 s  progress= 132.6 m  speed=15.00 m/s  aircraft ahead of reference by -0.001 m
-t=12.0 s  progress= 162.6 m  speed=15.00 m/s  aircraft ahead of reference by -0.000 m
+t= 2.0 s  progress=  12.1 m  speed= 6.61 m/s  aircraft ahead of reference by -0.171 m
+t= 4.0 s  progress=  25.1 m  speed= 6.47 m/s  aircraft ahead of reference by -0.016 m
+t= 6.0 s  progress=  38.0 m  speed= 6.45 m/s  aircraft ahead of reference by -0.001 m
+t= 8.0 s  progress=  51.0 m  speed= 6.45 m/s  aircraft ahead of reference by -0.000 m
+t=10.0 s  progress=  63.9 m  speed= 6.45 m/s  aircraft ahead of reference by -0.000 m
+t=12.0 s  progress=  76.8 m  speed= 6.45 m/s  aircraft ahead of reference by -0.000 m
 ```
 
-**How to read it.** The aircraft enters the corridor at the lane's minimum speed (5 m/s) and accelerates to the cruise speed (15 m/s). It does not sit exactly on its reference: while the reference accelerates, the aircraft lags by about 1 m (less than its radius, 2.08 m), briefly exceeds the cruise speed to catch up, and then tracks it to the millimetre. The lag is set by the pilot's tracking length, which defaults to the aircraft radius (`docs/equations.md` §5).
+**How to read it.** The aircraft enters the corridor at the lane's minimum speed (5 m/s) and accelerates to the lane's **operating speed, 6.45 m/s**. That speed is not configured: it is derived from the lane's capacity and its reserve (R = 0.2 keeps 20 % of the 175 slots of this 2 km lane free, and the remaining 140 aircraft, spread evenly, can fly at 6.45 m/s; `docs/equations.md` §11). The aircraft lags its reference by less than 0.2 m while it accelerates (less than its radius, 2.08 m), then tracks it to the millimetre.
 
 ```bash
 uv run --group examples python examples/x1/view.py   # the same run in the interactive viewer
@@ -70,8 +70,8 @@ uv run pytest && uv run mypy && uv run ruff check src tests examples
 
 | | |
 |---|---|
-| **Implemented** | one-lane corridors; the compliant (reference-tracking) pilot; non-compliant aircraft as a mechanism (an aircraft without a mission, with a pilot written by the consumer, e.g. the hovering pilot of `examples/x3`); derived obstacles; admission queue at the corridor origin; traffic and safety metrics; overlap detection; YAML configuration; pygame-ce viewer |
-| **Known limitations** | a reference stops at an obstacle's centre because the IDM gap has no standstill term, and the compliant aircraft now follows it into contact (X3 fails); speed falls with traffic: ≈ 380 decision rounds per second with ~2 aircraft, ≈ 25 with ~20 (NFR-1 target: 300) |
+| **Implemented** | one-lane corridors; one separation slot (bodies, reaction, braking) with a mandatory floor at the lane minimum speed; lane capacity with a reserve and a derived operating speed; the compliant (reference-tracking) pilot; non-compliant aircraft as a mechanism (an aircraft without a mission, with a pilot written by the consumer, e.g. the hovering pilot of `examples/x3`); derived obstacles; admission queue at the corridor origin; traffic and safety metrics; overlap detection; YAML configuration; pygame-ce viewer |
+| **Known limitations** | all aircraft of a simulation are identical (homogeneous fleet, by design); speed falls with traffic: ≈ 380 decision rounds per second with ~2 aircraft, ≈ 25 with ~20 (NFR-1 target: 300) |
 | **Planned, not implemented** | lane changes, split and merge; two directions; multiple connected corridors; trajectory-based conformance measures |
 
 Details and open questions: `docs/architecture.md` §12–§13.

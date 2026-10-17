@@ -50,9 +50,7 @@ def build(
     sim, corridors = loom.build_simulation(world)
     corridor = corridors[settings["corridor"]]
     obstacle_spec = settings["obstacle"]
-    obstacle = loom.make_aircraft(
-        world, settings["aircraft_type"], obstacle_spec["id"], pilot=HoverPilot()
-    )
+    obstacle = loom.make_aircraft(world, obstacle_spec["id"], pilot=HoverPilot())
     normal = np.cross(np.array([0.0, 0.0, 1.0]), corridor.direction)
     position = (
         corridor.origin
@@ -62,19 +60,31 @@ def build(
     loom.activate(
         sim.registry, obstacle, loom.Position(position), loom.Velocity(np.zeros(3))
     )
-    plane = loom.make_aircraft(
-        world, settings["aircraft_type"], settings["aircraft_id"]
-    )
+    plane = loom.make_aircraft(world, settings["aircraft_id"])
     mission = loom.start_mission(sim.registry, sim.missions, plane, corridor)
     return sim, mission, obstacle
 
 
-def run_scheme(config: loom.LoadedConfig, scheme: str) -> dict[str, Any]:
+def run_scheme(
+    config: loom.LoadedConfig, scheme: str, leaves_at: float | None = None
+) -> dict[str, Any]:
+    """Run one scheme; with ``leaves_at`` the obstacle leaves at that time."""
+
     settings = config.sections["experiment"]
     sim, mission, obstacle = build(config, scheme)
     plane, reference, corridor = mission.aircraft, mission.reference, mission.corridor
     obstacle_start = obstacle.position.copy()
     rows: list[list[float]] = []
+    left: list[float] = []
+    completed: list[float] = []
+
+    def dispatch(s: loom.Simulation) -> None:
+        # Consumer policy: the hovering aircraft leaves (lands) at leaves_at.
+        if leaves_at is not None and not left and s.time >= leaves_at - 1e-9:
+            loom.deactivate(s.registry, s.missions, obstacle)
+            left.append(s.time)
+        if plane.id not in s.missions and not completed:
+            completed.append(s.time)
 
     def observe(s: loom.Simulation) -> None:
         gap = corridor.progress(obstacle.position) - corridor.progress(
@@ -97,14 +107,40 @@ def run_scheme(config: loom.LoadedConfig, scheme: str) -> dict[str, Any]:
         )
 
     error: str | None = None
+    duration = float(
+        settings["duration"] if leaves_at is None else settings["departure"]["duration"]
+    )
     try:
-        loom.run(sim, float(settings["duration"]), on_physics_step=observe)
+        while sim.time < duration - 1e-9 and not completed:
+            loom.decision_interval(sim, dispatch, observe)
     except loom.InfeasibleSeparation as exc:
         error = str(exc)
 
     data = np.asarray(rows)
     t, gap, v_ref, clearance, s_air, v_air = data.T
     bodies = plane.radius + obstacle.radius
+    stop_gap = loom.slot(
+        0.0,
+        corridor.lanes[0].min_speed,
+        reference.t_react,
+        reference.b_max,
+        reference.radius,
+        obstacle.radius,
+    )
+    if leaves_at is not None:
+        return _departure_result(
+            scheme,
+            leaves_at,
+            left,
+            completed,
+            error,
+            t,
+            gap,
+            v_ref,
+            clearance,
+            float(settings["criteria"]["rest_speed"]),
+            stop_gap,
+        )
     h = sim.config.physics_dt
     # Feasibility hypothesis (FR-R5 note): s >= s_min + v h + v^2 / 2b (leader at rest).
     margin = gap - (bodies + v_ref * h + v_ref**2 / (2.0 * reference.b_max))
@@ -153,6 +189,7 @@ def run_scheme(config: loom.LoadedConfig, scheme: str) -> dict[str, Any]:
             "final_aircraft_progress_m": float(s_air[-1]),
             "final_aircraft_speed_mps": float(v_air[-1]),
             "obstacle_progress_m": float(corridor.progress(obstacle.position)),
+            "expected_stop_gap_slot_v_min_m": stop_gap,
         },
         "_series": {
             "t": t,
@@ -160,6 +197,72 @@ def run_scheme(config: loom.LoadedConfig, scheme: str) -> dict[str, Any]:
             "v_ref": v_ref,
             "clearance": clearance,
             "margin": margin,
+        },
+    }
+
+
+def _departure_result(
+    scheme: str,
+    leaves_at: float,
+    left: list[float],
+    completed: list[float],
+    error: str | None,
+    t: np.ndarray,
+    gap: np.ndarray,
+    v_ref: np.ndarray,
+    clearance: np.ndarray,
+    rest: float,
+    stop_gap: float,
+) -> dict[str, Any]:
+    """Criteria of the "obstacle leaves" case (wait, then resume)."""
+
+    present = t < (left[0] if left else np.inf)
+    waiting = present & (t >= leaves_at - 1.0)  # the last second before leaving
+    criteria = [
+        {
+            "name": "reference never reaches the obstacle while it is present",
+            "value": float(gap[present].min()),
+            "threshold": "gap > 0 and no InfeasibleSeparation",
+            "passed": error is None and bool(gap[present].min() > 0.0),
+        },
+        {
+            "name": "min surface clearance aircraft-obstacle while present (m)",
+            "value": float(clearance[present].min()),
+            "threshold": "> 0",
+            "passed": bool(clearance[present].min() > 0.0),
+        },
+        {
+            "name": "reference speed in the last second before leaving (m/s)",
+            "value": float(v_ref[waiting].max()) if waiting.any() else None,
+            "threshold": f"<= {rest} (waiting)",
+            "passed": bool(waiting.any() and v_ref[waiting].max() <= rest),
+        },
+        {
+            "name": "mission completed after the obstacle left (s)",
+            "value": completed[0] if completed else None,
+            "threshold": f"> leave time {leaves_at:g} s, within the run",
+            "passed": bool(completed and left and completed[0] > left[0]),
+        },
+    ]
+    return {
+        "scheme": f"{scheme}, obstacle leaves at {leaves_at:g} s",
+        "criteria": criteria,
+        "passed": all(c["passed"] for c in criteria),
+        "reported": {
+            "infeasible_separation": error,
+            "obstacle_left_at_s": left[0] if left else None,
+            "gap_while_waiting_m": float(gap[waiting].mean())
+            if waiting.any()
+            else None,
+            "expected_stop_gap_slot_v_min_m": stop_gap,
+            "mission_completed_at_s": completed[0] if completed else None,
+        },
+        "_series": {
+            "t": t,
+            "gap": gap,
+            "v_ref": v_ref,
+            "clearance": clearance,
+            "margin": gap * np.nan,
         },
     }
 
@@ -180,8 +283,9 @@ def report(results: list[dict[str, Any]]) -> str:
             "|---|---|---|---|",
         ]
         for c in r["criteria"]:
+            value = "n/a" if c["value"] is None else f"{c['value']:.6g}"
             lines.append(
-                f"| {c['name']} | {c['value']:.6g} | {c['threshold']} | "
+                f"| {c['name']} | {value} | {c['threshold']} | "
                 f"{'pass' if c['passed'] else '**FAIL**'} |"
             )
         lines += ["", "Reported (no pass/fail):", ""]
@@ -198,7 +302,7 @@ def figures(results: list[dict[str, Any]]) -> list[str]:
         import matplotlib.pyplot as plt
     except ImportError:
         return []
-    colors = {"semi_implicit_euler": "#2a78d6", "ballistic": "#eb6834"}
+    palette = ["#2a78d6", "#eb6834", "#1baf7a", "#9b59b6"]
     muted, grid, surface = "#52514e", "#e4e3df", "#fcfcfb"
     plt.rcParams.update(
         {
@@ -213,16 +317,21 @@ def figures(results: list[dict[str, Any]]) -> list[str]:
         }
     )
     fig, axes = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
-    for r in results:
+    for color, r in zip(palette, results, strict=False):
         s = r["_series"]
-        axes[0].plot(s["t"], s["gap"], color=colors[r["scheme"]], label=r["scheme"])
-        axes[1].plot(s["t"], s["v_ref"], color=colors[r["scheme"]], label=r["scheme"])
+        axes[0].plot(s["t"], s["gap"], color=color, label=r["scheme"])
+        axes[1].plot(s["t"], s["v_ref"], color=color, label=r["scheme"])
     axes[0].axhline(4.16, color=muted, ls="--", lw=1)
+    stop = results[0]["reported"].get("expected_stop_gap_slot_v_min_m")
+    if stop is not None:
+        axes[0].axhline(stop, color=muted, ls=":", lw=1)
     axes[0].set_yscale("symlog", linthresh=1.0)
     axes[0].set_ylabel("reference gap to obstacle (m)")
     axes[0].legend(frameon=False)
     axes[0].set_title(
-        "X3: reference approaching a hovering aircraft (dashed: bodies)", loc="left"
+        "X3: reference approaching a hovering aircraft "
+        "(dashed: bodies; dotted: slot(v_min))",
+        loc="left",
     )
     axes[1].set_ylabel("reference speed (m/s)")
     axes[1].set_xlabel("simulation time (s)")
@@ -239,9 +348,11 @@ def main() -> int:
     args = parser.parse_args()
     config = loom.config.load(args.config)
     OUTPUT.mkdir(exist_ok=True)
-    results = [
-        run_scheme(config, scheme)
-        for scheme in config.sections["experiment"]["schemes"]
+    settings = config.sections["experiment"]
+    results = [run_scheme(config, scheme) for scheme in settings["schemes"]]
+    results += [
+        run_scheme(config, scheme, float(settings["departure"]["leaves_at"]))
+        for scheme in settings["schemes"]
     ]
     clean = [{k: v for k, v in r.items() if k != "_series"} for r in results]
     (OUTPUT / "x3_metrics.json").write_text(json.dumps(clean, indent=2))

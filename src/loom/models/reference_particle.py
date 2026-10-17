@@ -13,8 +13,9 @@ class ReferenceParticle:
     aircraft it guides.
 
     ``v_max``, ``a_max``, ``b_max`` and ``t_react`` are the **constant**
-    kinematic parameters of the motion profile. They are copied from the
-    guided aircraft when the mission starts and never change afterwards
+    kinematic parameters of the motion profile, and ``radius`` the body size
+    it represents in the separation slot. They are copied from the guided
+    aircraft when the mission starts and never change afterwards
     (decision D1). ``position`` and ``velocity`` are the evolving state,
     owned by reference motion.
     """
@@ -25,3 +26,4 @@ class ReferenceParticle:
     a_max: float
     b_max: float
     t_react: float
+    radius: float

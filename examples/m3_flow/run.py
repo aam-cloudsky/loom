@@ -2,14 +2,18 @@
 
 For each demand level of ``flow.yaml`` (Poisson arrivals, a consumer
 policy), aircraft request entry at the corridor origin; Loom's admission
-mechanism (SkyCorridor headway h_adm(R) plus a clear entry) lets them in, and
-``loom.TrafficRecorder`` measures the FR-E1 metrics. The measured throughput
-is compared with analytical baselines (FR-E3):
+mechanism (headway s / v_op from the lane's derived capacity, plus a clear
+entry) lets them in, and ``loom.TrafficRecorder`` measures the FR-E1 metrics.
+The measured throughput is compared with analytical baselines (FR-E3), all
+from the separation slot slot(v) = 2r + v t_react + v^2 / 2b
+(``loom.lane_capacity``):
 
-* admission capacity K(R) = 1 / h_adm(R) (SkyCorridor), and its value with
-  entries rounded up to decision boundaries;
-* in-lane kinematic capacity v / d(v) at cruise (bare separation);
-* IDM flow v / s*(v) at cruise (desired gap with the reserve gain).
+* capacity counts N_max = floor(L / slot(v_min)) and N_av = floor((1 - R) N_max);
+* operating speed v_op (slot(v_op) = L / N_av) and admission headway s / v_op;
+  the entry capacity 1 / h, also with entries rounded up to decision
+  boundaries;
+* the peak of the equilibrium flow v / slot(v) (no reserve), at
+  v* = sqrt(2r 2b): the lane's physical capacity.
 
 There are no pass/fail criteria: M3 measures.
 
@@ -42,12 +46,11 @@ class PoissonDemand:
     def __init__(
         self,
         world: loom.WorldConfig,
-        aircraft_type: str,
         queue: loom.OriginQueue,
         per_hour: float,
         seed: int,
     ) -> None:
-        self.world, self.aircraft_type, self.queue = world, aircraft_type, queue
+        self.world, self.queue = world, queue
         self.rate = per_hour / 3600.0
         self.rng = np.random.default_rng(seed)
         self.next_arrival = self.rng.exponential(1.0 / self.rate)
@@ -55,9 +58,7 @@ class PoissonDemand:
 
     def __call__(self, sim: loom.Simulation) -> None:
         while self.next_arrival <= sim.time:
-            plane = loom.make_aircraft(
-                self.world, self.aircraft_type, f"uav-{self.count:05d}"
-            )
+            plane = loom.make_aircraft(self.world, f"uav-{self.count:05d}")
             self.queue.request(plane, self.next_arrival)
             self.count += 1
             self.next_arrival += self.rng.exponential(1.0 / self.rate)
@@ -70,9 +71,7 @@ def build(
     settings = config.sections["experiment"]
     sim, corridors = loom.build_simulation(config.world)
     queue = loom.OriginQueue(corridors[settings["corridor"]])
-    demand = PoissonDemand(
-        config.world, settings["aircraft_type"], queue, per_hour, int(settings["seed"])
-    )
+    demand = PoissonDemand(config.world, queue, per_hour, int(settings["seed"]))
     return sim, demand
 
 
@@ -80,19 +79,24 @@ def baselines(config: loom.LoadedConfig) -> dict[str, float]:
     settings = config.sections["experiment"]
     _, corridors = loom.build_simulation(config.world)
     lane = corridors[settings["corridor"]].lanes[0]
-    plane = loom.make_aircraft(config.world, settings["aircraft_type"], "probe")
-    h = loom.admission_headway(lane, plane)
+    profile = config.world.aircraft.profile
+    capacity = lane.capacity(profile)
+    h = capacity.headway
     dt = config.world.simulation.decision_dt
     h_rounded = math.ceil(h / dt - 1e-9) * dt
-    v = lane.cruise_speed
-    d = loom.separation(v, plane.t_react, plane.b_max)
-    s_star = d / (1.0 - lane.capacity_reserved)
+    r, b = profile.radius, profile.b_max
+    v_peak = math.sqrt(2.0 * r * 2.0 * b)
+    peak_slot = loom.slot(v_peak, lane.min_speed, profile.t_react, b, r, r)
     return {
+        "max_aircraft": capacity.max_aircraft,
+        "available_aircraft": capacity.available_aircraft,
+        "spacing_m": capacity.spacing,
+        "operating_speed_mps": capacity.operating_speed,
         "admission_headway_s": h,
-        "admission_capacity_per_hour": 3600.0 / h,
-        "admission_capacity_decision_rounded_per_hour": 3600.0 / h_rounded,
-        "kinematic_capacity_at_cruise_per_hour": 3600.0 * v / d,
-        "idm_desired_gap_flow_at_cruise_per_hour": 3600.0 * v / s_star,
+        "entry_capacity_per_hour": 3600.0 / h,
+        "entry_capacity_decision_rounded_per_hour": 3600.0 / h_rounded,
+        "flow_peak_speed_mps": v_peak,
+        "flow_peak_per_hour": 3600.0 * v_peak / peak_slot,
     }
 
 
@@ -206,11 +210,18 @@ def figures(base: dict[str, float], levels: list[dict[str, Any]]) -> list[str]:
     top = max(demand + flow)
     ax.plot([0, top], [0, top], color=muted, lw=1, ls=":", label="throughput = demand")
     ax.axhline(
-        base["admission_capacity_decision_rounded_per_hour"],
+        base["entry_capacity_decision_rounded_per_hour"],
         color=muted,
         ls="--",
         lw=1,
-        label="admission capacity K(R) (decision-rounded)",
+        label="entry capacity s / v_op (decision-rounded)",
+    )
+    ax.axhline(
+        base["flow_peak_per_hour"],
+        color=muted,
+        ls="-.",
+        lw=1,
+        label="peak of the equilibrium flow v / slot(v)",
     )
     ax.set_xlabel("demand (aircraft / h)")
     ax.set_ylabel("throughput (aircraft / h)")

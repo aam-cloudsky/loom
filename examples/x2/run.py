@@ -30,10 +30,14 @@ OUTPUT = HERE / "output"
 DEFAULT_CONFIG = HERE / "x2.yaml"
 
 
-def desired_gap(speed: float, t_react: float, b_max: float, reserve: float) -> float:
-    """IDM desired gap at equal speeds: s* = (v t + v^2 / 2b) / (1 - R)."""
+def desired_gap(lane: loom.Lane, plane: loom.Aircraft, speed: Any) -> Any:
+    """IDM desired gap at equal speeds (centre to centre): the slot."""
 
-    return (speed * t_react + speed**2 / (2.0 * b_max)) / (1.0 - reserve)
+    return np.vectorize(
+        lambda v: loom.slot(
+            v, lane.min_speed, plane.t_react, plane.b_max, plane.radius, plane.radius
+        )
+    )(speed)
 
 
 def run_case(config: loom.LoadedConfig, case: dict[str, Any]) -> dict[str, Any]:
@@ -41,16 +45,11 @@ def run_case(config: loom.LoadedConfig, case: dict[str, Any]) -> dict[str, Any]:
     sim, corridors = loom.build_simulation(config.world)
     corridor = corridors[settings["corridor"]]
     lane = corridor.lanes[0]
-    planes = [
-        loom.make_aircraft(config.world, settings["aircraft_type"], name)
-        for name in ("lead", "trail")
-    ]
+    planes = [loom.make_aircraft(config.world, name) for name in ("lead", "trail")]
     kind = case["start"]
     if kind == "desired_gap":
-        speed = float(case["speed"])
-        gap = desired_gap(
-            speed, planes[0].t_react, planes[0].b_max, lane.capacity_reserved
-        )
+        speed = float(case.get("speed", lane.operating_speed))
+        gap = float(desired_gap(lane, planes[0], speed))
         lead_s = float(case["leader_progress"])
         for plane, progress in zip(planes, (lead_s, lead_s - gap), strict=True):
             loom.start_mission(
@@ -128,9 +127,7 @@ def run_case(config: loom.LoadedConfig, case: dict[str, Any]) -> dict[str, Any]:
 
     data = np.asarray(rows)
     t, clearance, gap_a, gap_r, v_trail, elong_lead, elong_trail = data.T
-    desired = desired_gap(
-        v_trail, planes[1].t_react, planes[1].b_max, lane.capacity_reserved
-    )
+    desired = desired_gap(lane, planes[1], v_trail)
     d_safe = planes[0].v_max * planes[0].t_react + planes[0].v_max ** 2 / (
         2 * planes[0].b_max
     )
@@ -154,14 +151,14 @@ def run_case(config: loom.LoadedConfig, case: dict[str, Any]) -> dict[str, Any]:
             a_max=plane.a_max,
             j_max=plane.j_max,
             direction=corridor.direction,
-            cruise_speed=lane.cruise_speed,
+            cruise_speed=lane.operating_speed,
             reference_arrival_time=None,
             completion_time=None,
         )
         limits_ok &= bool(result["criteria"][0]["passed"])
         e_long = (series.p - series.pr) @ corridor.direction
         window = metrics.cruise_window(
-            series.t, np.linalg.norm(series.vr, axis=1), lane.cruise_speed
+            series.t, np.linalg.norm(series.vr, axis=1), lane.operating_speed
         )
         per_aircraft[plane.id] = {
             "max_e_p_m": result["criteria"][1]["value"],
@@ -203,11 +200,9 @@ def run_case(config: loom.LoadedConfig, case: dict[str, Any]) -> dict[str, Any]:
             "min_gap_over_desired": float((gap_a / desired).min()),
             "fraction_of_time_repulsion_active": float(np.mean(clearance <= d_safe)),
             "apf_interaction_distance_m": d_safe,
-            "desired_gap_at_cruise_m": desired_gap(
-                lane.cruise_speed,
-                planes[0].t_react,
-                planes[0].b_max,
-                lane.capacity_reserved,
+            "operating_speed_mps": float(lane.operating_speed),
+            "desired_gap_at_operating_speed_m": float(
+                desired_gap(lane, planes[0], lane.operating_speed)
             ),
             "completion_times_s": completed,
             "per_aircraft": per_aircraft,

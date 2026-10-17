@@ -21,8 +21,9 @@ Safety definitions (FR-E5), used by every metric:
 * **minimum clearance**: the smallest surface-to-surface clearance between
   any two active aircraft over all samples (all pairs, no cut-off);
 * **loss of separation**: two consecutive aircraft of the same corridor
-  (ordered by progress) whose longitudinal surface gap is below the bare
-  physical separation d(v) = v t_react + v^2 / (2 b) of the follower.
+  (ordered by progress) whose longitudinal centre-to-centre gap is below the
+  follower's separation slot, slot(v) = r_f + r_l + v_e t_react + v_e^2 / 2b
+  with v_e = max(v, v_min) (``models/separation.py``; no reserve).
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ from itertools import pairwise
 import numpy as np
 
 from loom.models.aircraft import Aircraft, AircraftId
-from loom.simulation.admission import separation
+from loom.models.separation import slot
 from loom.simulation.simulation import Simulation
 
 
@@ -86,16 +87,15 @@ class TrafficRecorder:
                 (m for m in sim.missions.values() if m.corridor is corridor),
                 key=lambda m: corridor.progress(m.aircraft.position),
             )
+            min_speed = corridor.lanes[0].min_speed
             for follower, leader in pairwise(ordered):
                 f, lead = follower.aircraft, leader.aircraft
-                gap = (
-                    corridor.progress(lead.position)
-                    - corridor.progress(f.position)
-                    - f.radius
-                    - lead.radius
-                )
+                gap = corridor.progress(lead.position) - corridor.progress(f.position)
                 speed = float(np.linalg.norm(f.velocity))
-                if gap < separation(speed, f.t_react, f.b_max):
+                needed = slot(
+                    speed, min_speed, f.t_react, f.b_max, f.radius, lead.radius
+                )
+                if gap < needed:
                     self.losses_of_separation += 1
 
     def summary(self, warmup: float = 0.0) -> dict[str, float | int | None]:

@@ -7,7 +7,6 @@ from helpers import A_MAX, aircraft, corridor, simulation, vec
 from loom import (
     Acceleration,
     Aircraft,
-    InfeasibleSeparation,
     Neighborhood,
     Position,
     ReferenceParticle,
@@ -78,21 +77,24 @@ def test_a_hovering_aircraft_becomes_the_leader_of_a_reference() -> None:
     assert np.array_equal(obstacle.position, vec(160.0))  # never moved by references
 
 
-def test_reaching_the_leader_is_reported_not_silent() -> None:
+def test_an_obstacle_appearing_at_the_reference_freezes_it() -> None:
+    """S11/S14: never advance inside the floor; never pass the leader."""
+
     lane = corridor().lanes[0]
     reference = ReferenceParticle(
-        Position(vec(100.0)), Velocity(vec(15.0)), 20.0, A_MAX, A_MAX, 1.0
+        Position(vec(100.0)), Velocity(vec(15.0)), 20.0, A_MAX, A_MAX, 1.0, 2.08
     )
     lane.formation.in_transit.append(reference)
     obstacle = aircraft("free", vec(100.01))
-    with pytest.raises(InfeasibleSeparation):
-        reference_motion.advance(lane, [obstacle], DT)
+    reference_motion.advance(lane, [obstacle], DT)
+    assert np.array_equal(reference.position, vec(100.0))
+    assert np.array_equal(reference.velocity, vec(0.0))
 
 
 def test_ballistic_update_stops_without_negative_speed() -> None:
     lane = corridor().lanes[0]
     reference = ReferenceParticle(
-        Position(vec(100.0)), Velocity(vec(0.01)), 20.0, A_MAX, A_MAX, 1.0
+        Position(vec(100.0)), Velocity(vec(0.01)), 20.0, A_MAX, A_MAX, 1.0, 2.08
     )
     position, velocity = LaneDynamics._integrate_ballistic(
         particle=reference,
@@ -109,7 +111,7 @@ def test_ballistic_update_stops_without_negative_speed() -> None:
 def test_ballistic_update_matches_constant_acceleration_kinematics() -> None:
     lane = corridor().lanes[0]
     reference = ReferenceParticle(
-        Position(vec(0.0)), Velocity(vec(10.0)), 20.0, A_MAX, A_MAX, 1.0
+        Position(vec(0.0)), Velocity(vec(10.0)), 20.0, A_MAX, A_MAX, 1.0, 2.08
     )
     position, velocity = LaneDynamics._integrate_ballistic(
         particle=reference,

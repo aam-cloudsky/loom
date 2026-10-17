@@ -99,7 +99,7 @@ def simulate(
         a_max=plane.a_max,
         j_max=plane.j_max,
         direction=corridor.direction,
-        cruise_speed=lane.cruise_speed,
+        cruise_speed=lane.operating_speed,
         reference_arrival_time=state["reference_arrival"],
         completion_time=arrival_time,
         thresholds=metrics.Thresholds(**settings["criteria"]),
@@ -298,8 +298,8 @@ def main() -> int:
     )
     report = write_report(main_run, sensitivity)
     (OUTPUT / "x1_report.md").write_text(report)
-    aircraft_type = config.world.aircraft_types[settings["aircraft_type"]]
-    limits = {"v_max": aircraft_type.v_max, "a_max": aircraft_type.a_max}
+    aircraft = config.world.aircraft
+    limits = {"v_max": aircraft.v_max, "a_max": aircraft.a_max}
     for path in figures(series, main_run["result"], limits):  # type: ignore[arg-type]
         print("figure:", path)
     print(report)

@@ -29,6 +29,7 @@ from loom.models.aircraft import Aircraft
 from loom.models.lane import Lane
 from loom.models.quantities import Position, Time, Velocity
 from loom.models.reference_particle import ReferenceParticle
+from loom.models.separation import slot
 
 SEMI_IMPLICIT_EULER = "semi_implicit_euler"
 BALLISTIC = "ballistic"
@@ -145,6 +146,15 @@ class LaneDynamics:
                     particle=leader,
                     lane=lane,
                 )
+                next_position, next_velocity = cls._respect_floor(
+                    particle=particle,
+                    lane=lane,
+                    leader=leader,
+                    leader_position=leader_position,
+                    position=position,
+                    next_position=next_position,
+                    next_velocity=next_velocity,
+                )
                 reached = float(np.dot(next_position - lane.origin, lane.direction))
                 if reached >= leader_position:
                     raise InfeasibleSeparation(
@@ -158,6 +168,52 @@ class LaneDynamics:
             )
 
         return states
+
+    @classmethod
+    def _respect_floor(
+        cls,
+        particle: ReferenceParticle,
+        lane: Lane,
+        leader: ReferenceParticle | Aircraft,
+        leader_position: float,
+        position: float,
+        next_position: Position,
+        next_velocity: Velocity,
+    ) -> tuple[Position, Velocity]:
+        """Never advance to a gap below the lane's floor slot(v_min) (S11, S14).
+
+        The IDM desired gap is a soft target: approaching a stopped leader, a
+        reference undershoots slot(v_min) (to about 72 % of it with the
+        default aircraft). The lane's mandatory minimum is hard: an update
+        that would end inside the floor stops at the floor (or stays where it
+        is, if it is already inside), moving no faster than the leader.
+        """
+
+        floor_position = leader_position - slot(
+            0.0,
+            lane.min_speed,
+            particle.t_react,
+            particle.b_max,
+            particle.radius,
+            leader.radius,
+        )
+        reached = float(np.dot(next_position - lane.origin, lane.direction))
+        if reached <= floor_position:
+            return next_position, next_velocity
+
+        stop = max(position, floor_position)
+        leader_speed = max(
+            0.0,
+            cls._longitudinal_speed(particle=leader, lane=lane),
+        )
+        speed = min(
+            float(np.dot(next_velocity, lane.direction)),
+            leader_speed,
+        )
+        return (
+            Position(lane.origin + lane.direction * stop),
+            Velocity(lane.direction * speed),
+        )
 
     @classmethod
     def _find_leader(
@@ -321,7 +377,7 @@ class LaneDynamics:
             min(
                 acceleration_speed,
                 v_max,
-                lane.cruise_speed,
+                lane.operating_speed,
                 braking_speed,
             )
         )
@@ -369,6 +425,7 @@ class LaneDynamics:
                 lane=lane,
                 speed=speed,
                 closing_speed=closing_speed,
+                leader_radius=leader.radius,
             )
 
             interaction = (
@@ -395,21 +452,26 @@ class LaneDynamics:
         lane: Lane,
         speed: float,
         closing_speed: float,
+        leader_radius: float,
     ) -> float:
-        """Compute the dynamic longitudinal separation required by IDM."""
+        """Compute the IDM desired gap (centre to centre).
+
+        s* = slot(v) + max(0, v dv / (2 sqrt(a b))), where the slot holds both
+        bodies, the reaction and the braking distance, with the speed floored
+        at the lane's minimum speed (so s* >= slot(v_min), the IDM standstill
+        term). The capacity reserve does not enter the gap (decision S8).
+        """
 
         a_max = particle.a_max
         b_max = particle.b_max
-        t_react = particle.t_react
 
-        physical_distance = (
-            speed * t_react
-            + speed**2 / (2.0 * b_max)
-        )
-
-        operational_distance = (
-            lane.separation_gain
-            * physical_distance
+        separation = slot(
+            speed,
+            lane.min_speed,
+            particle.t_react,
+            b_max,
+            particle.radius,
+            leader_radius,
         )
 
         closing_distance = max(
@@ -419,7 +481,7 @@ class LaneDynamics:
         )
 
         return float(
-            operational_distance
+            separation
             + closing_distance
         )
 

@@ -45,9 +45,7 @@ def make_builder(
 
         def periodic_dispatch(s: loom.Simulation) -> None:
             if dispatched[0] < count and s.decisions % every == 0:
-                plane = loom.make_aircraft(
-                    config.world, settings["aircraft_type"], f"uav-{dispatched[0]:03d}"
-                )
+                plane = loom.make_aircraft(config.world, f"uav-{dispatched[0]:03d}")
                 loom.start_mission(s.registry, s.missions, plane, corridor)
                 dispatched[0] += 1
 

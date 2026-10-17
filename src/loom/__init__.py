@@ -18,13 +18,20 @@ from loom.metrics import TrafficRecorder
 from loom.models.aircraft import Aircraft, AircraftId
 from loom.models.corridor import Corridor
 from loom.models.formation import Formation
-from loom.models.lane import NO_CRUISE_CAP, Lane
+from loom.models.lane import NO_SPEED_CAP, Lane
 from loom.models.mission import Mission, Missions, lane_of, reference_of
 from loom.models.pilot.base import Pilot
 from loom.models.pilot.compliant import CompliantPilot
 from loom.models.quantities import Acceleration, Position, Speed, Time, Velocity
 from loom.models.reference_particle import ReferenceParticle
 from loom.models.registry import AircraftRegistry
+from loom.models.separation import (
+    AircraftProfile,
+    LaneCapacity,
+    lane_capacity,
+    slot,
+    speed_for_slot,
+)
 from loom.nodes.aircraft_motion.neighborhood import Neighborhood
 from loom.nodes.reference_motion.lane_dynamics import InfeasibleSeparation
 from loom.simulation.admission import (
@@ -33,7 +40,6 @@ from loom.simulation.admission import (
     admission_headway,
     admit,
     entry_clear,
-    separation,
 )
 from loom.simulation.invariants import InvariantViolation, check_invariants
 from loom.simulation.obstacles import lane_obstacles, occupies
@@ -55,11 +61,12 @@ from loom.simulation.simulation import (
 )
 
 __all__ = [
-    "NO_CRUISE_CAP",
+    "NO_SPEED_CAP",
     "Acceleration",
     "AdmissionRecord",
     "Aircraft",
     "AircraftId",
+    "AircraftProfile",
     "AircraftRegistry",
     "CompliantPilot",
     "ConfigError",
@@ -69,6 +76,7 @@ __all__ = [
     "InfeasibleSeparation",
     "InvariantViolation",
     "Lane",
+    "LaneCapacity",
     "LoadedConfig",
     "Mission",
     "Missions",
@@ -97,12 +105,14 @@ __all__ = [
     "deactivate",
     "decision_interval",
     "entry_clear",
+    "lane_capacity",
     "lane_obstacles",
     "lane_of",
     "make_aircraft",
     "occupies",
     "reference_of",
     "run",
-    "separation",
+    "slot",
+    "speed_for_slot",
     "start_mission",
 ]

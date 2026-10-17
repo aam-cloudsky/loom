@@ -17,15 +17,13 @@ X1_YAML = Path(__file__).resolve().parents[1] / "examples" / "x1" / "x1.yaml"
 BASE: dict[str, Any] = {
     "world": {
         "simulation": {"decision_dt": "1/15", "physics_dt": "1/240"},
-        "aircraft_types": {
-            "uav": {
-                "radius": 2.08,
-                "v_max": 20.0,
-                "a_max": A_MAX,
-                "b_max": A_MAX,
-                "j_max": 20.0,
-                "t_react": 1.0,
-            }
+        "aircraft": {
+            "radius": 2.08,
+            "v_max": 20.0,
+            "a_max": A_MAX,
+            "b_max": A_MAX,
+            "j_max": 20.0,
+            "t_react": 1.0,
         },
         "corridors": {
             "main": {
@@ -35,7 +33,6 @@ BASE: dict[str, Any] = {
                     {
                         "width": 50.0,
                         "min_speed": 5.0,
-                        "cruise_speed": 15.0,
                         "capacity_reserved": 0.2,
                     }
                 ],
@@ -73,15 +70,36 @@ def test_fractions_are_exact_and_sections_pass_through() -> None:
 def test_x1_yaml_builds_the_same_world_as_code() -> None:
     loaded = config.load(X1_YAML)
     sim, corridors = loom.build_simulation(loaded.world)
-    plane = loom.make_aircraft(loaded.world, "uav", "a")
+    plane = loom.make_aircraft(loaded.world, "a")
     reference = aircraft("a")
     for name in ("radius", "v_max", "a_max", "b_max", "j_max", "t_react"):
         assert getattr(plane, name) == getattr(reference, name), name
     lane = corridors["main"].lanes[0]
-    code_lane = simulation().corridors[0].lanes[0]
-    for name in ("width", "min_speed", "cruise_speed", "capacity_reserved", "length"):
+    code_lane = simulation(cruise=derived_speed()).corridors[0].lanes[0]
+    for name in (
+        "width",
+        "min_speed",
+        "operating_speed",
+        "capacity_reserved",
+        "length",
+    ):
         assert getattr(lane, name) == getattr(code_lane, name), name
     assert sim.config.check_invariants
+
+
+def derived_speed() -> float:
+    profile = loom.AircraftProfile.of(aircraft("probe"))
+    return loom.lane_capacity(2000.0, 5.0, 0.2, profile).operating_speed
+
+
+def test_operating_speed_is_derived_from_capacity_and_reserve() -> None:
+    loaded = config.from_mapping(BASE)
+    _, corridors = loom.build_simulation(loaded.world)
+    lane = corridors["main"].lanes[0]
+    capacity = lane.capacity(loaded.world.aircraft.profile)
+    assert (capacity.max_aircraft, capacity.available_aircraft) == (175, 140)
+    assert lane.operating_speed == capacity.operating_speed
+    assert 5.0 < lane.operating_speed < 20.0
 
 
 def trajectory(sim: loom.Simulation, plane: loom.Aircraft) -> np.ndarray:
@@ -96,8 +114,8 @@ def trajectory(sim: loom.Simulation, plane: loom.Aircraft) -> np.ndarray:
 def test_configured_run_is_bit_identical_to_the_code_built_run() -> None:
     loaded = config.load(X1_YAML)
     sim, _ = loom.build_simulation(loaded.world)
-    from_file = trajectory(sim, loom.make_aircraft(loaded.world, "uav", "a"))
-    from_code = trajectory(simulation(), aircraft("a"))
+    from_file = trajectory(sim, loom.make_aircraft(loaded.world, "a"))
+    from_code = trajectory(simulation(cruise=derived_speed()), aircraft("a"))
     assert np.array_equal(from_file, from_code)
 
 
@@ -109,9 +127,9 @@ def test_configured_run_is_bit_identical_to_the_code_built_run() -> None:
         ({"world__simulation__physics_dt": "1/100"}, "integer multiple"),
         ({"world__simulation__physics_dt": "one/240"}, "a/b"),
         ({"world__simulation__check_invariants": "yes"}, "true or false"),
-        ({"world__aircraft_types__uav__v_max": -1.0}, "> 0"),
-        ({"world__aircraft_types__uav__v_max": True}, "number"),
-        ({"world__aircraft_types__uav__pilot": "reckless"}, "unknown pilot"),
+        ({"world__aircraft__v_max": -1.0}, "> 0"),
+        ({"world__aircraft__v_max": True}, "number"),
+        ({"world__aircraft__pilot": "reckless"}, "unknown pilot"),
         ({"world__corridors__main__lanes": []}, "non-empty"),
         ({"world__corridors__main__origin": [0, 0, 0, 0]}, "2 or 3"),
         ({"world__corridors__main__lanes__0__width": 0.0}, "> 0"),
@@ -133,12 +151,27 @@ def test_geometry_errors_are_reported_when_building() -> None:
         loom.build_simulation(loaded.world)
 
 
-def test_missing_world_and_unknown_type_are_errors() -> None:
+def test_missing_world_is_an_error() -> None:
     with pytest.raises(ConfigError, match="world"):
         config.from_mapping({"experiment": {}})
-    loaded = config.from_mapping(BASE)
-    with pytest.raises(ConfigError, match="unknown aircraft type"):
-        loom.make_aircraft(loaded.world, "jet", "a")
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        (
+            {"world__corridors__main__lanes__0__capacity_reserved": 0.999},
+            "no available",
+        ),
+        ({"world__corridors__main__destination": [10, 0, 0]}, "shorter than one slot"),
+    ],
+)
+def test_lanes_without_capacity_are_errors(
+    changes: dict[str, Any], message: str
+) -> None:
+    loaded = config.from_mapping(variant(**changes))
+    with pytest.raises(ConfigError, match=message):
+        loom.build_simulation(loaded.world)
 
 
 def test_invalid_yaml_is_reported(tmp_path: Path) -> None:

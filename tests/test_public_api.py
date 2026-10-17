@@ -21,7 +21,7 @@ def test_build_and_run_a_world_through_the_public_api() -> None:
         min_speed=loom.Speed(5.0),
         capacity_reserved=0.2,
         formation=loom.Formation(),
-        cruise_speed=loom.Speed(15.0),
+        operating_speed=loom.Speed(15.0),
     )
     corridor = loom.Corridor(
         origin=loom.Position(np.zeros(3)),

@@ -1,7 +1,7 @@
 """World configuration files (YAML).
 
 Loom reads the ``world`` section of a configuration file: time stepping,
-corridors with their lanes, and aircraft types. Every other top-level section
+the aircraft profile, and corridors with their lanes. Every other top-level section
 (for example ``experiment``) belongs to the code using Loom and is returned
 untouched: Loom provides mechanisms, consumers choose policies.
 
@@ -13,15 +13,14 @@ Example::
         physics_dt: 1/240
         check_invariants: true
         reference_update: semi_implicit_euler   # or: ballistic
-      aircraft_types:
-        uav:
-          radius: 2.08           # m
-          v_max: 20.0            # m/s
-          a_max: 5.6618720173484425
-          b_max: 5.6618720173484425
-          j_max: 20.0            # m/s^3
-          t_react: 1.0           # s
-          pilot: compliant
+      aircraft:                  # the single aircraft profile (homogeneous fleet)
+        radius: 2.08             # m
+        v_max: 20.0              # m/s
+        a_max: 5.6618720173484425
+        b_max: 5.6618720173484425
+        j_max: 20.0              # m/s^3
+        t_react: 1.0             # s
+        pilot: compliant
       corridors:
         main:
           origin: [0, 0, 0]
@@ -29,8 +28,11 @@ Example::
           lanes:
             - width: 50.0
               min_speed: 5.0
-              cruise_speed: 15.0  # optional; omitted = no cruise cap
-              capacity_reserved: 0.2
+              capacity_reserved: 0.2   # R: fraction of the capacity kept free
+
+Every aircraft is built from the single ``aircraft`` profile (``make_aircraft``):
+the fleet is homogeneous by construction (decision S13). The operating (cruise)
+speed of each lane is derived from its capacity and reserve, not configured.
 
 Validation is strict: unknown keys, missing keys and invalid values raise
 ``ConfigError`` with the path of the offending entry (for example
@@ -51,10 +53,11 @@ import yaml
 from loom.models.aircraft import Aircraft
 from loom.models.corridor import Corridor
 from loom.models.formation import Formation
-from loom.models.lane import NO_CRUISE_CAP, Lane
+from loom.models.lane import Lane
 from loom.models.pilot.base import Pilot
 from loom.models.pilot.compliant import CompliantPilot
 from loom.models.quantities import Acceleration, Position, Speed, Velocity
+from loom.models.separation import AircraftProfile
 from loom.simulation.simulation import Simulation, SimulationConfig
 
 PILOTS: dict[str, Callable[[], Pilot]] = {"compliant": CompliantPilot}
@@ -66,8 +69,8 @@ class ConfigError(ValueError):
 
 
 @dataclass(frozen=True)
-class AircraftType:
-    """Physical parameters shared by aircraft of one type."""
+class AircraftConfig:
+    """The single aircraft profile of a world (homogeneous fleet, S13)."""
 
     radius: float
     v_max: float
@@ -77,13 +80,23 @@ class AircraftType:
     t_react: float
     pilot: str = "compliant"
 
+    @property
+    def profile(self) -> AircraftProfile:
+        return AircraftProfile(
+            radius=self.radius,
+            v_max=self.v_max,
+            a_max=self.a_max,
+            b_max=self.b_max,
+            j_max=self.j_max,
+            t_react=self.t_react,
+        )
+
 
 @dataclass(frozen=True)
 class LaneConfig:
     width: float
     min_speed: float
     capacity_reserved: float
-    cruise_speed: float | None = None
     origin: tuple[float, ...] | None = None  # default: the corridor origin
     destination: tuple[float, ...] | None = None  # default: the corridor destination
 
@@ -100,7 +113,7 @@ class WorldConfig:
     """Validated ``world`` section of a configuration file."""
 
     simulation: SimulationConfig
-    aircraft_types: Mapping[str, AircraftType]
+    aircraft: AircraftConfig
     corridors: Mapping[str, CorridorConfig]
 
 
@@ -140,15 +153,10 @@ def from_mapping(data: object) -> LoadedConfig:
 
 def _world(data: object, path: str) -> WorldConfig:
     world = _mapping(data, path)
-    _keys(world, path, required={"simulation", "aircraft_types", "corridors"})
+    _keys(world, path, required={"simulation", "aircraft", "corridors"})
     return WorldConfig(
         simulation=_simulation(world["simulation"], f"{path}.simulation"),
-        aircraft_types={
-            str(name): _aircraft_type(spec, f"{path}.aircraft_types.{name}")
-            for name, spec in _mapping(
-                world["aircraft_types"], f"{path}.aircraft_types"
-            ).items()
-        },
+        aircraft=_aircraft(world["aircraft"], f"{path}.aircraft"),
         corridors={
             str(name): _corridor(spec, f"{path}.corridors.{name}")
             for name, spec in _mapping(world["corridors"], f"{path}.corridors").items()
@@ -190,7 +198,7 @@ def _flag(data: Mapping[str, Any], key: str, path: str) -> bool:
     return value
 
 
-def _aircraft_type(data: object, path: str) -> AircraftType:
+def _aircraft(data: object, path: str) -> AircraftConfig:
     spec = _mapping(data, path)
     numbers = ("radius", "v_max", "a_max", "b_max", "j_max", "t_react")
     _keys(spec, path, required=set(numbers), optional={"pilot"})
@@ -205,7 +213,7 @@ def _aircraft_type(data: object, path: str) -> AircraftType:
     }
     if values["t_react"] < 0.0:
         raise ConfigError(f"{path}.t_react: must be >= 0")
-    return AircraftType(pilot=str(pilot), **values)
+    return AircraftConfig(pilot=str(pilot), **values)
 
 
 def _corridor(data: object, path: str) -> CorridorConfig:
@@ -229,18 +237,14 @@ def _lane(data: object, path: str) -> LaneConfig:
         spec,
         path,
         required={"width", "min_speed", "capacity_reserved"},
-        optional={"cruise_speed", "origin", "destination"},
+        optional={"origin", "destination"},
     )
-    cruise = spec.get("cruise_speed")
     return LaneConfig(
         width=_number(spec["width"], f"{path}.width", positive=True),
         min_speed=_number(spec["min_speed"], f"{path}.min_speed"),
         capacity_reserved=_number(
             spec["capacity_reserved"], f"{path}.capacity_reserved"
         ),
-        cruise_speed=None
-        if cruise is None
-        else _number(cruise, f"{path}.cruise_speed"),
         origin=None
         if "origin" not in spec
         else _vector(spec["origin"], f"{path}.origin"),
@@ -316,7 +320,7 @@ def build_simulation(world: WorldConfig) -> tuple[Simulation, dict[str, Corridor
     corridors: dict[str, Corridor] = {}
     for name, spec in world.corridors.items():
         try:
-            corridors[name] = _build_corridor(spec)
+            corridors[name] = _build_corridor(spec, world.aircraft.profile)
         except ValueError as error:
             raise ConfigError(f"world.corridors.{name}: {error}") from error
     return Simulation(
@@ -324,11 +328,12 @@ def build_simulation(world: WorldConfig) -> tuple[Simulation, dict[str, Corridor
     ), corridors
 
 
-def _build_corridor(spec: CorridorConfig) -> Corridor:
+def _build_corridor(spec: CorridorConfig, profile: AircraftProfile) -> Corridor:
     origin = Position(np.array(spec.origin, dtype=float))
     destination = Position(np.array(spec.destination, dtype=float))
-    lanes = [
-        Lane(
+    lanes = []
+    for index, lane in enumerate(spec.lanes):
+        built = Lane(
             origin=Position(np.array(lane.origin or spec.origin, dtype=float)),
             destiny=Position(
                 np.array(lane.destination or spec.destination, dtype=float)
@@ -337,35 +342,30 @@ def _build_corridor(spec: CorridorConfig) -> Corridor:
             min_speed=Speed(lane.min_speed),
             capacity_reserved=lane.capacity_reserved,
             formation=Formation(),
-            cruise_speed=NO_CRUISE_CAP
-            if lane.cruise_speed is None
-            else Speed(lane.cruise_speed),
         )
-        for lane in spec.lanes
-    ]
+        try:
+            built.operating_speed = Speed(built.capacity(profile).operating_speed)
+        except ValueError as error:
+            raise ValueError(f"lanes[{index}]: {error}") from error
+        lanes.append(built)
     return Corridor(origin=origin, destination=destination, lanes=lanes)
 
 
 def make_aircraft(
     world: WorldConfig,
-    type_name: str,
     aircraft_id: str,
     pilot: Pilot | None = None,
     dimensions: int = 3,
 ) -> Aircraft:
-    """Create an (inactive) aircraft of a configured type.
+    """Create an (inactive) aircraft from the world's single aircraft profile.
 
-    ``pilot`` overrides the type's pilot (for example a non-compliant pilot
-    written by the consumer). Position and velocity are set by ``activate``
-    or ``start_mission``.
+    This is the single origin of aircraft for simulations (homogeneous fleet,
+    decision S13). ``pilot`` overrides the profile's pilot (for example a
+    non-compliant pilot written by the consumer); size and performance never
+    change. Position and velocity are set by ``activate`` or ``start_mission``.
     """
 
-    if type_name not in world.aircraft_types:
-        raise ConfigError(
-            f"unknown aircraft type {type_name!r}; "
-            f"known: {sorted(world.aircraft_types)}"
-        )
-    spec = world.aircraft_types[type_name]
+    spec = world.aircraft
     return Aircraft(
         id=aircraft_id,
         pilot=PILOTS[spec.pilot]() if pilot is None else pilot,
