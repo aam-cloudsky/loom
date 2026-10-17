@@ -41,7 +41,7 @@ experiment:
   #    when v equals the free speed v0: the IDM equilibrium gap is
   #    s*(v) / sqrt(1 - (v / v0)^4), unbounded at v = v0, so the follower
   #    brakes and the gap opens;
-  #  - sequential: both start at rest at the origin, the second one
+  #  - sequential: both enter at the origin at v_min, the second one
   #    `headway` seconds after the first (consumer dispatch policy).
   cases:
     desired_gap:

@@ -87,26 +87,31 @@ def start_mission(
     aircraft: Aircraft,
     corridor: Corridor,
     progress: float = 0.0,
-    speed: float = 0.0,
+    speed: float | None = None,
 ) -> Mission:
     """Activate a cooperative aircraft on a corridor and create its mission.
 
     Takeoff is abstracted: the aircraft and its new reference start on the
     corridor's (first) lane axis at longitudinal ``progress`` from the lane
-    origin, moving along the lane at ``speed``. The defaults (0, 0) start
-    at the corridor origin, at rest. The reference copies the aircraft's
-    kinematic limits as constants (decision D1).
+    origin, moving along the lane at ``speed``. By default an aircraft enters
+    at the corridor origin at the lane's mandatory minimum speed v_min (the
+    corridor model: entry at v_min, as in admission). The reference copies
+    the aircraft's kinematic limits as constants (decision D1).
 
     ``progress`` and ``speed`` allow starting from a defined along-lane state
     (for example an analytical steady state, FR-S4). They must satisfy
-    0 <= progress < lane length and speed >= 0; starting at rest requires a
-    lane with min_speed > 0 (the IDM planned speed is zero otherwise).
+    0 <= progress < lane length and speed >= 0; starting at rest (speed 0)
+    requires a lane with min_speed > 0 (the IDM planned speed is zero
+    otherwise).
     """
 
     if aircraft.id in missions:
         raise ValueError(f"Aircraft {aircraft.id!r} already has a mission")
 
     lane = corridor.lanes[0]
+
+    if speed is None:
+        speed = float(lane.min_speed)
 
     if not 0.0 <= progress < lane.length:
         raise ValueError(f"progress must satisfy 0 <= progress < {lane.length}")

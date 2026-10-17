@@ -25,6 +25,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "loom"
 
 class CountingPilot(CompliantPilot):
     def __init__(self) -> None:
+        super().__init__()
         self.calls = 0
 
     def __call__(

@@ -7,13 +7,23 @@ acceleration is obtained from a normalized artificial potential field:
 
     a_cmd = a_max (f_att + sum_j f_rep,ij)
 
-The attractive field is a proportional-derivative tracking law:
+The attractive field is a critically damped proportional-derivative tracking
+law with a geometric length scale ``L`` (the tracking length):
 
     f_att =
-        -(p_i - p_r) / d_safe
-        -(v_i - v_r) / (||v_i|| + ||v_r||)
+        -(p_i - p_r) / L
+        -(v_i - v_r) / V,        V = sqrt(a_max L) / 2
 
-where ``d_safe`` is derived from the aircraft reaction and braking capability:
+so that, in acceleration units, k_p = a_max / L and k_d = 2 sqrt(k_p)
+(damping ratio 1). Geometric reading: when the reference accelerates at
+a_max, the steady tracking lag is a_max / k_p = L; an error of L already
+commands full acceleration. ``L`` also bounds how far a compliant aircraft
+lets avoidance push it away from its reference, since the repulsion of one
+neighbor is of order a_max. The default is the aircraft radius: the pilot
+keeps its aircraft within its own body of the reference.
+
+Repulsion uses the safety distance derived from the aircraft reaction and
+braking capability:
 
     d_safe = v_max t_react + v_max^2 / (2 b_max)
 
@@ -63,7 +73,16 @@ from loom.nodes.aircraft_motion.neighborhood import Neighborhood
 
 
 class CompliantPilot(Pilot):
-    """Track a moving reference while avoiding neighboring aircraft."""
+    """Track a moving reference while avoiding neighboring aircraft.
+
+    ``tracking_length`` is the length scale L of the attractive field; the
+    default (``None``) uses the aircraft radius.
+    """
+
+    def __init__(self, tracking_length: float | None = None) -> None:
+        if tracking_length is not None and not tracking_length > 0.0:
+            raise ValueError("tracking_length must be positive")
+        self.tracking_length = tracking_length
 
     def __call__(
         self,
@@ -109,7 +128,6 @@ class CompliantPilot(Pilot):
         )
 
         attractive_field = self._attractive_field(
-            safety_distance,
             aircraft,
             reference,
         )
@@ -124,26 +142,25 @@ class CompliantPilot(Pilot):
 
     def _attractive_field(
         self,
-        safety_distance: float,
         aircraft: Aircraft,
         reference: ReferenceParticle,
     ) -> np.ndarray:
+        """Critically damped PD field with tracking length L (normalized)."""
 
-        EPSILON = 1e-10
+        tracking_length = (
+            aircraft.radius
+            if self.tracking_length is None
+            else self.tracking_length
+        )
+        tracking_speed = 0.5 * np.sqrt(aircraft.a_max * tracking_length)
 
         position_error = aircraft.position - reference.position
         velocity_error = aircraft.velocity - reference.velocity
 
-        speed_scale = (
-            np.linalg.norm(reference.velocity)
-            + np.linalg.norm(aircraft.velocity)
-            + EPSILON
+        return (
+            -position_error / tracking_length
+            - velocity_error / tracking_speed
         )
-
-        proportional_gain = 1 / safety_distance
-        derivative_gain = 1 / speed_scale
-
-        return - proportional_gain * position_error - derivative_gain * velocity_error
 
     def _repulsive_field(
         self,

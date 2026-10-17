@@ -38,26 +38,27 @@ corridor = corridors["main"]
 aircraft = loom.make_aircraft(config.world, "uav", "uav-1")
 mission = loom.start_mission(sim.registry, sim.missions, aircraft, corridor)
 
-for _ in range(5):
-    loom.run(sim, 20.0)  # 20 more simulated seconds
+for _ in range(6):
+    loom.run(sim, 2.0)  # 2 more simulated seconds
     s = corridor.progress(aircraft.position)
     ahead = s - corridor.progress(mission.reference.position)
     speed = np.linalg.norm(aircraft.velocity)
-    print(f"t={sim.time:5.1f} s  progress={s:7.1f} m  speed={speed:5.2f} m/s  "
-          f"aircraft ahead of reference by {ahead:5.2f} m")
+    print(f"t={sim.time:4.1f} s  progress={s:6.1f} m  speed={speed:5.2f} m/s  "
+          f"aircraft ahead of reference by {ahead:+.3f} m")
 ```
 
 Output:
 
 ```text
-t= 20.0 s  progress=  278.3 m  speed=13.12 m/s  aircraft ahead of reference by  4.31 m
-t= 40.0 s  progress=  574.7 m  speed=14.74 m/s  aircraft ahead of reference by  0.75 m
-t= 60.0 s  progress=  874.1 m  speed=14.96 m/s  aircraft ahead of reference by  0.13 m
-t= 80.0 s  progress= 1174.0 m  speed=15.00 m/s  aircraft ahead of reference by  0.02 m
-t=100.0 s  progress= 1474.0 m  speed=15.00 m/s  aircraft ahead of reference by  0.00 m
+t= 2.0 s  progress=  14.7 m  speed=10.92 m/s  aircraft ahead of reference by -1.025 m
+t= 4.0 s  progress=  42.2 m  speed=15.18 m/s  aircraft ahead of reference by -0.653 m
+t= 6.0 s  progress=  72.5 m  speed=15.10 m/s  aircraft ahead of reference by -0.103 m
+t= 8.0 s  progress= 102.6 m  speed=15.01 m/s  aircraft ahead of reference by -0.010 m
+t=10.0 s  progress= 132.6 m  speed=15.00 m/s  aircraft ahead of reference by -0.001 m
+t=12.0 s  progress= 162.6 m  speed=15.00 m/s  aircraft ahead of reference by -0.000 m
 ```
 
-**How to read it.** The aircraft starts at rest and accelerates to the lane's cruise speed (15 m/s). It does not sit on its reference: early on it lags behind, then overshoots and is still 4.3 m *ahead* at 20 s, and the error decays over about a minute. This transient is why experiment X1 fails its tracking criteria (`docs/analysis/x1_compliant_pilot.md`).
+**How to read it.** The aircraft enters the corridor at the lane's minimum speed (5 m/s) and accelerates to the cruise speed (15 m/s). It does not sit exactly on its reference: while the reference accelerates, the aircraft lags by about 1 m (less than its radius, 2.08 m), briefly exceeds the cruise speed to catch up, and then tracks it to the millimetre. The lag is set by the pilot's tracking length, which defaults to the aircraft radius (`docs/equations.md` §5).
 
 ```bash
 uv run --group examples python examples/x1/view.py   # the same run in the interactive viewer
@@ -70,7 +71,7 @@ uv run pytest && uv run mypy && uv run ruff check src tests examples
 | | |
 |---|---|
 | **Implemented** | one-lane corridors; the compliant (reference-tracking) pilot; non-compliant aircraft as a mechanism (an aircraft without a mission, with a pilot written by the consumer, e.g. the hovering pilot of `examples/x3`); derived obstacles; admission queue at the corridor origin; traffic and safety metrics; overlap detection; YAML configuration; pygame-ce viewer |
-| **Known limitations** | the compliant pilot tracks with a large transient (X1 fails); a reference stops at an obstacle's centre because the IDM gap has no standstill term (X3 fails); measured corridor capacity ≈ 900 aircraft/h, below the analytical baselines; ≈ 87 decision rounds per second (target 300) |
+| **Known limitations** | a reference stops at an obstacle's centre because the IDM gap has no standstill term, and the compliant aircraft now follows it into contact (X3 fails); speed falls with traffic: ≈ 380 decision rounds per second with ~2 aircraft, ≈ 25 with ~20 (NFR-1 target: 300) |
 | **Planned, not implemented** | lane changes, split and merge; two directions; multiple connected corridors; trajectory-based conformance measures |
 
 Details and open questions: `docs/architecture.md` §12–§13.

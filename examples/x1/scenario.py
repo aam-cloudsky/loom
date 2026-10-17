@@ -35,8 +35,8 @@ def build(
     """Return the X1 simulation and the mission of its single aircraft.
 
     Dispatch policy: one aircraft, dispatched at t = 0 at the corridor origin
-    at rest (takeoff abstracted). ``physics_dt`` overrides the configured
-    physics step (sensitivity runs).
+    at the lane minimum speed v_min (takeoff abstracted; the corridor model).
+    ``physics_dt`` overrides the configured physics step (sensitivity runs).
     """
 
     world = config.world

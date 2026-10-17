@@ -65,7 +65,7 @@ uv run --group examples python examples/x2/view.py --case sequential
 ```
 
 `desired_gap` starts both aircraft at cruise speed, spaced at the IDM desired
-gap; `sequential` dispatches them from rest 6 s apart. Criterion: the bodies
+gap; `sequential` dispatches them at v_min 6 s apart. Criterion: the bodies
 never touch (surface clearance > 0), physical limits hold, both missions
 complete. Tracking errors and the APF repulsion are reported. Writes
 `examples/x2/output/` (`x2_report.md`, `x2_metrics.json`, figures).

@@ -1,7 +1,7 @@
 """X2: two compliant aircraft keep separation (headless experiment).
 
 Two cases from ``x2.yaml``: a start at the IDM desired gap and a sequential
-dispatch from rest. Criteria were fixed before running
+dispatch at v_min. Criteria were fixed before running
 (docs/architecture.md section 12.3). Writes ``examples/x2/output/``:
 ``x2_report.md``, ``x2_metrics.json`` and figures (if matplotlib is
 installed). A failing criterion is a result, not an error.
