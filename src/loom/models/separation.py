@@ -14,8 +14,11 @@ The capacity reserve R applies to the **count** of aircraft, never to a gap
 (as the reserve eta of SkyCorridor): with a homogeneous fleet (S13),
 
     N_max = floor(L / slot(v_min)),   N_av = floor((1 - R) N_max),
-    spacing s = L / N_av,              slot(v_op) = s  (v_op capped at v_max),
-    admission headway h = s / v_op.
+    spacing s = L / N_av,              slot(v_op) = s  (v_op capped at v_max).
+
+Admission is by space: the next aircraft enters when the lane origin is
+clear by s (decision F5). The design flow v_op / s and the design time
+headway s / v_op are reference values.
 
 ``v_op`` is the lane's operating (cruise) speed: derived, not configured.
 """
@@ -99,7 +102,7 @@ class LaneCapacity:
 
     @property
     def entry_flow_per_hour(self) -> float:
-        """Admission flow 3600 / h (aircraft per hour)."""
+        """Design flow 3600 v_op / s = 3600 / h (aircraft per hour)."""
 
         return 3600.0 / self.headway
 
@@ -110,7 +113,7 @@ def lane_capacity(
     capacity_reserved: float,
     profile: AircraftProfile,
 ) -> LaneCapacity:
-    """Derive N_max, N_av, spacing, operating speed and admission headway."""
+    """Derive N_max, N_av, design spacing, operating speed and design headway."""
 
     if min_speed <= 0.0:
         raise ValueError("lane capacity needs min_speed > 0")

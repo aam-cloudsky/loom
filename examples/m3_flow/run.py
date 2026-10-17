@@ -2,16 +2,15 @@
 
 For each demand level of ``flow.yaml`` (Poisson arrivals, a consumer
 policy), aircraft request entry at the corridor origin; Loom's admission
-mechanism (headway s / v_op from the lane's derived capacity, plus a clear
-entry) lets them in, and ``loom.TrafficRecorder`` measures the FR-E1 metrics.
+mechanism (space, not time: the origin must be clear by the lane's design
+spacing s = L / N_av) lets them in, and ``loom.TrafficRecorder`` measures the
+FR-E1 metrics.
 The measured throughput is compared with analytical baselines (FR-E3), all
 from the separation slot slot(v) = 2r + v t_react + v^2 / 2b
 (``loom.lane_capacity``):
 
 * capacity counts N_max = floor(L / slot(v_min)) and N_av = floor((1 - R) N_max);
-* operating speed v_op (slot(v_op) = L / N_av) and admission headway s / v_op;
-  the entry capacity 1 / h, also with entries rounded up to decision
-  boundaries;
+* operating speed v_op (slot(v_op) = s) and the design flow v_op / s;
 * the peak of the equilibrium flow v / slot(v) (no reserve), at
   v* = max(sqrt(2r 2b), v_min): the lane's physical capacity.
 
@@ -81,9 +80,6 @@ def baselines(config: loom.LoadedConfig) -> dict[str, float]:
     lane = corridors[settings["corridor"]].lanes[0]
     profile = config.world.aircraft.profile
     capacity = lane.capacity(profile)
-    h = capacity.headway
-    dt = config.world.simulation.decision_dt
-    h_rounded = math.ceil(h / dt - 1e-9) * dt
     r, b = profile.radius, profile.b_max
     v_peak = max(math.sqrt(2.0 * r * 2.0 * b), lane.min_speed)
     peak_slot = loom.slot(v_peak, lane.min_speed, profile.t_react, b, r, r)
@@ -92,9 +88,7 @@ def baselines(config: loom.LoadedConfig) -> dict[str, float]:
         "available_aircraft": capacity.available_aircraft,
         "spacing_m": capacity.spacing,
         "operating_speed_mps": capacity.operating_speed,
-        "admission_headway_s": h,
-        "entry_capacity_per_hour": 3600.0 / h,
-        "entry_capacity_decision_rounded_per_hour": 3600.0 / h_rounded,
+        "design_flow_per_hour": capacity.entry_flow_per_hour,
         "flow_peak_speed_mps": v_peak,
         "flow_peak_per_hour": 3600.0 * v_peak / peak_slot,
     }
@@ -205,11 +199,11 @@ def figures(base: dict[str, float], levels: list[dict[str, Any]]) -> list[str]:
     top = max(demand + flow)
     ax.plot([0, top], [0, top], color=muted, lw=1, ls=":", label="throughput = demand")
     ax.axhline(
-        base["entry_capacity_decision_rounded_per_hour"],
+        base["design_flow_per_hour"],
         color=muted,
         ls="--",
         lw=1,
-        label="entry capacity s / v_op (decision-rounded)",
+        label="design flow v_op / s",
     )
     ax.axhline(
         base["flow_peak_per_hour"],

@@ -36,7 +36,7 @@ from loom.nodes.aircraft_motion.neighborhood import Neighborhood
 from loom.simulation.admission import (
     AdmissionRecord,
     OriginQueue,
-    admission_headway,
+    admission_spacing,
     admit,
     entry_clear,
 )
@@ -95,7 +95,7 @@ __all__ = [
     "Velocity",
     "WorldConfig",
     "activate",
-    "admission_headway",
+    "admission_spacing",
     "admit",
     "build_simulation",
     "check_invariants",

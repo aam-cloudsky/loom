@@ -22,12 +22,11 @@ from loom import (
     TrafficRecorder,
     Velocity,
     activate,
-    admission_headway,
+    admission_spacing,
     admit,
     decision_interval,
     entry_clear,
     run,
-    slot,
     start_mission,
 )
 
@@ -44,27 +43,25 @@ class HoverPilot:
         return Acceleration(np.zeros(3))
 
 
-def test_admission_headway_spreads_the_available_capacity() -> None:
+def test_admission_spacing_spreads_the_available_capacity() -> None:
     lane = corridor().lanes[0]  # 2000 m, v_min 5, R 0.2
     plane = aircraft("a")
     floor_slot = 2 * 2.08 + 5.0 * 1.0 + 25.0 / (2.0 * A_MAX)
     n_max = math.floor(2000.0 / floor_slot)  # 175
     n_av = math.floor(0.8 * n_max)  # 140
     spacing = 2000.0 / n_av
-    free = spacing - 2 * 2.08
-    v_op = A_MAX * (-1.0 + math.sqrt(1.0 + 2.0 * free / A_MAX))
     assert (n_max, n_av) == (175, 140)
-    assert admission_headway(lane, plane) == pytest.approx(spacing / v_op, rel=1e-12)
+    assert admission_spacing(lane, plane) == pytest.approx(spacing, rel=1e-12)
 
 
 def test_admission_needs_a_positive_entry_speed() -> None:
     lane = corridor().lanes[0]
     object.__setattr__(lane, "min_speed", 0.0)
     with pytest.raises(ValueError):
-        admission_headway(lane, aircraft("a"))
+        admission_spacing(lane, aircraft("a"))
 
 
-def test_queue_is_fifo_and_respects_the_headway() -> None:
+def test_queue_is_fifo_and_admits_by_space() -> None:
     sim = simulation()
     queue = OriginQueue(sim.corridors[0])
     first, second = aircraft("b-first"), aircraft("a-second")
@@ -73,19 +70,22 @@ def test_queue_is_fifo_and_respects_the_headway() -> None:
     started = admit(sim, queue)
     assert [m.aircraft.id for m in started] == ["b-first"]  # request order, not id
     assert len(queue) == 1
-    assert admit(sim, queue) == []  # same instant: headway not elapsed
+    assert admit(sim, queue) == []  # the first one still occupies the origin
 
-    headway = admission_headway(sim.corridors[0].lanes[0], second)
+    spacing = admission_spacing(sim.corridors[0].lanes[0], second)
+    gaps: list[float] = []
 
     def admit_all(s: Simulation) -> None:
+        gaps.append(float(np.linalg.norm(first.position)))  # origin at 0
         admit(s, queue)
 
     while not queue.admitted[1:]:
         decision_interval(sim, dispatch=admit_all)
-        assert sim.time < headway + 5.0
+        assert sim.time < 10.0
     record = queue.admitted[1]
     assert record.aircraft_id == "a-second"
-    assert record.entered_at >= headway - 1e-9
+    assert gaps[-1] >= spacing  # entered only once the space was free
+    assert gaps[-2] < spacing
     assert record.depart_delay == pytest.approx(record.entered_at)
     assert queue.admitted[0].depart_delay == 0.0
 
@@ -104,7 +104,7 @@ def test_entry_is_blocked_while_the_origin_is_occupied() -> None:
     assert len(queue) == 1
     assert plane not in sim.registry.active()
 
-    needed = slot(5.0, 5.0, plane.t_react, plane.b_max, 2.08, 2.08)  # centres
+    needed = admission_spacing(lane, plane)  # s = L / N_av, centres
     for offset, clear in ((-0.01, False), (0.01, True)):
         other_sim = simulation()
         other = aircraft("other", pilot=HoverPilot())

@@ -85,7 +85,7 @@ def test_m3_flow_runs_a_short_demand_level() -> None:
     config.sections["experiment"]["duration"] = 20.0
     config.sections["experiment"]["warmup"] = 0.0
     base = m3.baselines(config)
-    assert base["entry_capacity_per_hour"] > 0.0
+    assert base["design_flow_per_hour"] > 0.0
     result = m3.run_level(config, 900.0)
     assert result["admitted"] >= 1
     assert result["collisions"] == 0
