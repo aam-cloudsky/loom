@@ -127,6 +127,17 @@ class LaneDynamics:
                 position=position,
             )
 
+            if leader is not None:
+                acceleration = cls._limit_to_stop_at_floor(
+                    particle=particle,
+                    lane=lane,
+                    leader=leader,
+                    position=position,
+                    speed=speed,
+                    acceleration=acceleration,
+                    dt=dt,
+                )
+
             integrate = (
                 cls._integrate
                 if scheme == SEMI_IMPLICIT_EULER
@@ -150,7 +161,6 @@ class LaneDynamics:
                     particle=particle,
                     lane=lane,
                     leader=leader,
-                    leader_position=leader_position,
                     position=position,
                     next_position=next_position,
                     next_velocity=next_velocity,
@@ -170,26 +180,15 @@ class LaneDynamics:
         return states
 
     @classmethod
-    def _respect_floor(
+    def _floor_position(
         cls,
         particle: ReferenceParticle,
         lane: Lane,
         leader: ReferenceParticle | Aircraft,
-        leader_position: float,
-        position: float,
-        next_position: Position,
-        next_velocity: Velocity,
-    ) -> tuple[Position, Velocity]:
-        """Never advance to a gap below the lane's floor slot(v_min) (S11, S14).
+    ) -> float:
+        """Position of the lane's floor behind a leader: x_l - slot(v_min)."""
 
-        The IDM desired gap is a soft target: approaching a stopped leader, a
-        reference undershoots slot(v_min) (to about 72 % of it with the
-        default aircraft). The lane's mandatory minimum is hard: an update
-        that would end inside the floor stops at the floor (or stays where it
-        is, if it is already inside), moving no faster than the leader.
-        """
-
-        floor_position = leader_position - slot(
+        return cls._longitudinal_position(particle=leader, lane=lane) - slot(
             0.0,
             lane.min_speed,
             particle.t_react,
@@ -197,11 +196,71 @@ class LaneDynamics:
             particle.radius,
             leader.radius,
         )
+
+    @classmethod
+    def _limit_to_stop_at_floor(
+        cls,
+        particle: ReferenceParticle,
+        lane: Lane,
+        leader: ReferenceParticle | Aircraft,
+        position: float,
+        speed: float,
+        acceleration: float,
+        dt: Time,
+    ) -> float:
+        """Cap the speed so that braking at b_max still stops at the floor.
+
+        The IDM desired gap is a soft target: alone, a reference reaches the
+        floor slot(v_min) behind a stopped leader still at about 4.9 m/s. The
+        next speed is capped by the stopping speed v_stop = v_l + v_b, where
+        v_b is the largest speed from which braking at b_max (in discrete
+        steps) still stops before the floor, v_b^2 / 2b + 3 h v_b / 2 = room
+        (continuous limit: sqrt(2 b room), the braking envelope also used for
+        the lane destination). Never brakes harder than b_max.
+        """
+
+        room = max(0.0, cls._floor_position(particle, lane, leader) - position)
+        leader_speed = max(0.0, cls._longitudinal_speed(particle=leader, lane=lane))
+        b = particle.b_max
+        # Discrete envelope: after a step of v' h, braking at b in steps of h
+        # covers v'^2 / 2b + v' h / 2, so v'^2 / 2b + 3 h v' / 2 <= room.
+        stop_speed = leader_speed + b * float(
+            -1.5 * dt + np.sqrt(2.25 * dt * dt + 2.0 * room / b)
+        )
+        limited = min(acceleration, (stop_speed - speed) / dt)
+        return float(max(limited, -particle.b_max))
+
+    @classmethod
+    def _respect_floor(
+        cls,
+        particle: ReferenceParticle,
+        lane: Lane,
+        leader: ReferenceParticle | Aircraft,
+        position: float,
+        next_position: Position,
+        next_velocity: Velocity,
+    ) -> tuple[Position, Velocity]:
+        """Never advance to a gap below the lane's floor slot(v_min) (S11, S14).
+
+        Backstop of ``_limit_to_stop_at_floor``: it only acts when braking at
+        b_max cannot stop in time (for example an obstacle appearing inside
+        the floor). An update that would end inside the floor stops at the
+        floor, moving no faster than the leader; a reference already inside
+        the floor stays where it is, at rest.
+        """
+
+        floor_position = cls._floor_position(particle, lane, leader)
         reached = float(np.dot(next_position - lane.origin, lane.direction))
         if reached <= floor_position:
             return next_position, next_velocity
 
-        stop = max(position, floor_position)
+        if position >= floor_position:
+            return (
+                Position(lane.origin + lane.direction * position),
+                Velocity(lane.direction * 0.0),
+            )
+
+        stop = floor_position
         leader_speed = max(
             0.0,
             cls._longitudinal_speed(particle=leader, lane=lane),

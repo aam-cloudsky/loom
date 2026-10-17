@@ -34,6 +34,7 @@ from itertools import pairwise
 import numpy as np
 
 from loom.models.aircraft import Aircraft, AircraftId
+from loom.models.mission import lane_of
 from loom.models.separation import slot
 from loom.simulation.simulation import Simulation
 
@@ -87,9 +88,9 @@ class TrafficRecorder:
                 (m for m in sim.missions.values() if m.corridor is corridor),
                 key=lambda m: corridor.progress(m.aircraft.position),
             )
-            min_speed = corridor.lanes[0].min_speed
             for follower, leader in pairwise(ordered):
                 f, lead = follower.aircraft, leader.aircraft
+                min_speed = lane_of(follower).min_speed
                 gap = corridor.progress(lead.position) - corridor.progress(f.position)
                 speed = float(np.linalg.norm(f.velocity))
                 needed = slot(

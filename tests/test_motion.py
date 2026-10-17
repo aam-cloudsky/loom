@@ -144,7 +144,7 @@ def test_obstacle_is_a_leader_and_is_not_moved() -> None:
     assert reference.velocity[0] < free.velocity[0]
 
 
-def test_lane_cruise_speed_caps_reference_speed() -> None:
+def test_lane_operating_speed_caps_reference_speed() -> None:
     reference = ReferenceParticle(
         Position(vec(1000.0)), Velocity(vec(15.0)), 20.0, A_MAX, A_MAX, 1.0, 2.08
     )

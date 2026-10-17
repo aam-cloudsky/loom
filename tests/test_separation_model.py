@@ -73,8 +73,11 @@ def test_lanes_without_an_available_slot_are_rejected(
 
 def approach(
     speed: float, gap: float, scheme: str, seconds: float = 90.0
-) -> tuple[float, float, float]:
-    """Reference behind a stopped aircraft: (final gap, min gap, final speed)."""
+) -> tuple[float, float, float, float]:
+    """Reference behind a stopped aircraft.
+
+    Returns (final gap, min gap, final speed, largest deceleration).
+    """
 
     lane = corridor(cruise=1e9).lanes[0]
     reference = ReferenceParticle(
@@ -82,12 +85,14 @@ def approach(
     )
     lane.formation.in_transit.append(reference)
     obstacle = aircraft("obstacle", vec(100.0 + gap))
-    smallest = np.inf
+    smallest, braking = np.inf, 0.0
     for _ in range(round(seconds / DT)):
+        before = float(reference.velocity[0])
         reference_motion.advance(lane, [obstacle], DT, scheme)
+        braking = max(braking, (before - float(reference.velocity[0])) / DT)
         smallest = min(smallest, obstacle.position[0] - reference.position[0])
     final = obstacle.position[0] - reference.position[0]
-    return final, smallest, float(reference.velocity[0])
+    return final, smallest, float(reference.velocity[0]), braking
 
 
 @pytest.mark.parametrize("scheme", ["semi_implicit_euler", "ballistic"])
@@ -96,15 +101,16 @@ def test_a_reference_stops_at_the_floor_behind_a_stopped_leader(
     scheme: str, speed: float
 ) -> None:
     gap = 2.0 * (slot(speed, 5.0, 1.0, A_MAX, R, R) + speed**2 / (2.0 * A_MAX))
-    final, smallest, final_speed = approach(speed, gap, scheme)
+    final, smallest, final_speed, braking = approach(speed, gap, scheme)
     assert smallest >= FLOOR - 1e-9  # never inside the lane's mandatory minimum
-    assert final == pytest.approx(FLOOR, abs=1e-6)
-    assert final_speed == pytest.approx(0.0, abs=1e-9)
+    assert final == pytest.approx(FLOOR, abs=1e-3)
+    assert final_speed == pytest.approx(0.0, abs=1e-6)
+    assert braking <= A_MAX * (1.0 + 1e-9)  # a real stop: never harder than b_max
 
 
 @pytest.mark.parametrize("scheme", ["semi_implicit_euler", "ballistic"])
 def test_an_obstacle_inside_the_floor_freezes_the_reference(scheme: str) -> None:
-    final, smallest, final_speed = approach(10.0, 6.0, scheme, seconds=5.0)
+    final, smallest, final_speed, _ = approach(10.0, 6.0, scheme, seconds=5.0)
     assert final == pytest.approx(6.0)  # stops and stays where it is
     assert smallest == pytest.approx(6.0)
     assert final_speed == 0.0

@@ -116,6 +116,11 @@ def lane_capacity(
         raise ValueError("lane capacity needs min_speed > 0")
     if not 0.0 <= capacity_reserved < 1.0:
         raise ValueError("capacity_reserved must satisfy 0 <= R < 1")
+    if profile.v_max < min_speed:
+        raise ValueError(
+            f"aircraft v_max = {profile.v_max:g} m/s is below the lane "
+            f"min_speed = {min_speed:g} m/s"
+        )
     r = profile.radius
     floor_slot = slot(min_speed, min_speed, profile.t_react, profile.b_max, r, r)
     max_aircraft = math.floor(length / floor_slot + COUNT_TOLERANCE)

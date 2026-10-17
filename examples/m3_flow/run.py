@@ -13,7 +13,7 @@ from the separation slot slot(v) = 2r + v t_react + v^2 / 2b
   the entry capacity 1 / h, also with entries rounded up to decision
   boundaries;
 * the peak of the equilibrium flow v / slot(v) (no reserve), at
-  v* = sqrt(2r 2b): the lane's physical capacity.
+  v* = max(sqrt(2r 2b), v_min): the lane's physical capacity.
 
 There are no pass/fail criteria: M3 measures.
 
@@ -85,7 +85,7 @@ def baselines(config: loom.LoadedConfig) -> dict[str, float]:
     dt = config.world.simulation.decision_dt
     h_rounded = math.ceil(h / dt - 1e-9) * dt
     r, b = profile.radius, profile.b_max
-    v_peak = math.sqrt(2.0 * r * 2.0 * b)
+    v_peak = max(math.sqrt(2.0 * r * 2.0 * b), lane.min_speed)
     peak_slot = loom.slot(v_peak, lane.min_speed, profile.t_react, b, r, r)
     return {
         "max_aircraft": capacity.max_aircraft,

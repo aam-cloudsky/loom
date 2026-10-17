@@ -29,7 +29,10 @@ class Lane:
     (counted in aircraft) kept unavailable to traffic; it never multiplies a
     gap. ``operating_speed`` is the lane's cruise speed, **derived** from the
     capacity and the reserve by ``capacity`` (``models/separation.py``); the
-    world builder sets it. It caps the planned speed of the references.
+    world builder (``loom.build_simulation``) sets it. A lane built by hand
+    must set it to ``capacity(profile).operating_speed`` itself, otherwise
+    references are not capped while admission still spaces entries for the
+    derived speed. It caps the planned speed of the references.
     """
 
     origin: Position
