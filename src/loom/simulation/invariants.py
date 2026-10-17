@@ -1,6 +1,9 @@
 """Invariants of the simulation state (architecture section 7)."""
 
 from collections.abc import Sequence
+from itertools import pairwise
+
+import numpy as np
 
 from loom.models.corridor import Corridor
 from loom.models.mission import Missions
@@ -28,6 +31,8 @@ def check_invariants(
     4. At most one mission per aircraft and per reference; missions are
        keyed by their aircraft id.
     5. Every reference held by a formation belongs to a mission.
+    6. The in-transit references of every lane are ordered by progress
+       along the lane (decision F6).
     """
 
     for key, aircraft in registry.aircraft.items():
@@ -89,3 +94,14 @@ def check_invariants(
     for reference, _ in holders:
         if not any(reference is mine for mine in owned):
             raise InvariantViolation("A formation holds a reference without a mission")
+
+    for corridor in corridors:
+        for lane in corridor.lanes:
+            progress = [
+                float(np.dot(reference.position - lane.origin, lane.direction))
+                for reference in lane.formation.in_transit
+            ]
+            if any(b < a for a, b in pairwise(progress)):
+                raise InvariantViolation(
+                    "In-transit references of a lane are not ordered by progress"
+                )

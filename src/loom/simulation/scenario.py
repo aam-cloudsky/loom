@@ -134,7 +134,10 @@ def start_mission(
         radius=aircraft.radius,
     )
 
-    lane.formation.in_transit.append(reference)
+    lane.formation.insert(
+        reference,
+        lambda member: float(np.dot(member.position - lane.origin, lane.direction)),
+    )
 
     mission = Mission(aircraft=aircraft, corridor=corridor, reference=reference)
     missions[aircraft.id] = mission

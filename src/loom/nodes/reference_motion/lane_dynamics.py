@@ -21,8 +21,10 @@ formation and remain at the destination until their associated
 aircraft arrive.
 """
 
+from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
 
@@ -111,8 +113,9 @@ class LaneDynamics:
 
         states: list[tuple[Position, Velocity]] = []
         intrusions: list[Intrusion] = []
+        leaders = cls._leaders(lane=lane, obstacles=obstacles)
 
-        for particle in lane.formation.in_transit:
+        for particle, leader in zip(lane.formation.in_transit, leaders, strict=True):
             position = cls._longitudinal_position(
                 particle=particle,
                 lane=lane,
@@ -121,12 +124,6 @@ class LaneDynamics:
             speed = cls._longitudinal_speed(
                 particle=particle,
                 lane=lane,
-            )
-
-            leader = cls._find_leader(
-                particle=particle,
-                lane=lane,
-                obstacles=obstacles,
             )
 
             reference_speed = cls._reference_speed(
@@ -304,6 +301,65 @@ class LaneDynamics:
             Position(lane.origin + lane.direction * stop),
             Velocity(lane.direction * speed),
         )
+
+    @classmethod
+    def _leaders(
+        cls,
+        lane: Lane,
+        obstacles: Sequence[Aircraft],
+    ) -> list[ReferenceParticle | Aircraft | None]:
+        """Effective leader of every in-transit reference (decision F6).
+
+        The formation keeps its in-transit references ordered by progress
+        (``start_mission`` inserts in order; the floor prevents a reference
+        from passing its leader), so the leader is the next reference ahead
+        or the nearest obstacle ahead, found by binary search. Positions and
+        lane membership are computed once per object and step: O(N + M log M)
+        instead of the O(N (N + M)) scan of ``_find_leader``, which remains
+        the reference implementation (same result, including ties). A
+        formation built out of order (by hand) is sorted here once.
+        """
+
+        references = lane.formation.in_transit
+        positions = [
+            cls._longitudinal_position(particle=particle, lane=lane)
+            for particle in references
+        ]
+        if any(b < a for a, b in pairwise(positions)):
+            order = sorted(range(len(references)), key=positions.__getitem__)
+            references[:] = [references[i] for i in order]
+            positions = [positions[i] for i in order]
+        within = [
+            cls._is_within_lane(particle=particle, lane=lane)
+            for particle in references
+        ]
+
+        ranked = sorted(
+            (
+                (cls._longitudinal_position(particle=obstacle, lane=lane), index)
+                for index, obstacle in enumerate(obstacles)
+            ),
+        )
+        obstacle_positions = [position for position, _ in ranked]
+
+        leaders: list[ReferenceParticle | Aircraft | None] = []
+        count = len(references)
+        for index, position in enumerate(positions):
+            leader: ReferenceParticle | Aircraft | None = None
+            nearest_gap = float("inf")
+            ahead = index + 1
+            while ahead < count and (
+                positions[ahead] <= position or not within[ahead]
+            ):
+                ahead += 1
+            if ahead < count:
+                leader = references[ahead]
+                nearest_gap = positions[ahead] - position
+            first = bisect_right(obstacle_positions, position)
+            if first < len(ranked) and ranked[first][0] - position < nearest_gap:
+                leader = obstacles[ranked[first][1]]
+            leaders.append(leader)
+        return leaders
 
     @classmethod
     def _find_leader(
