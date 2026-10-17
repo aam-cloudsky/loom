@@ -219,8 +219,8 @@ __marimo__/
 
 
 # UV
-# Lock files are not versioned for this library.
-uv.lock
+# uv.lock is versioned (decision C1, docs/decisions.md): experimental
+# results must be reproducible with the exact dependency versions.
 
 # macOS
 .DS_Store
