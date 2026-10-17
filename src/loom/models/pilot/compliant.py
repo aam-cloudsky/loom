@@ -15,12 +15,15 @@ law with a geometric length scale ``L`` (the tracking length):
         -(v_i - v_r) / V,        V = sqrt(a_max L) / 2
 
 so that, in acceleration units, k_p = a_max / L and k_d = 2 sqrt(k_p)
-(damping ratio 1). Geometric reading: when the reference accelerates at
-a_max, the steady tracking lag is a_max / k_p = L; an error of L already
-commands full acceleration. ``L`` also bounds how far a compliant aircraft
-lets avoidance push it away from its reference, since the repulsion of one
-neighbor is of order a_max. The default is the aircraft radius: the pilot
-keeps its aircraft within its own body of the reference.
+(damping ratio 1 for the ideal continuous linear loop; saturation, held
+decisions and repulsion make the real loop differ). Geometric reading: when
+the reference accelerates at a_max, the steady lag of the ideal loop is
+a_max / k_p = L; an error of L already commands full acceleration. ``L`` is
+a gain scale, not a bound on |p - p_r|: against one neighbor (repulsion of
+order a_max) the error stays of order L, but repulsions of several
+neighbors add up (a jammed formation pushed its lead aircraft 6 m, 2.9 L,
+ahead of its reference; docs/equations.md section 5). The default is the
+aircraft radius.
 
 Repulsion uses the safety distance derived from the aircraft reaction and
 braking capability:

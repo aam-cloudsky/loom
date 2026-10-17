@@ -44,6 +44,12 @@ a is the acceleration applied during the step, produced by §3.
 
 Velocity is never clipped after integration.
 
+**Why a jolt limit (physical justification, decision S1).** A multirotor changes its horizontal acceleration by tilting. Tilting takes time, so the acceleration cannot jump: its rate of change is bounded by the attitude response. The jolt limit is the point-mass stand-in for that response. Without it, a command could reverse the acceleration within one step. That would make tracking look better than any aircraft can fly, and that would flatter safety results.
+
+**Why j_max = 20 m/s³ (numeric value, decision B5): an experimental hypothesis, not a measured value.** In this model, the time to go from zero to full acceleration is τ = a_max / j_max = 5.66 / 20 ≈ 0.28 s. Read as an attitude response time, it is typical of small agile multirotors and probably optimistic for passenger-size eVTOL aircraft. No source fixes the value for the fleet Loom represents. It stays an explicit hypothesis to be varied in sensitivity experiments.
+- *Positive example:* a result reported as "with j_max = 20 m/s³ (τ ≈ 0.28 s)".
+- *Negative example:* a result presented as independent of j_max when the limit binds (6–10 % of the steps in traffic, `architecture.md` §12.6).
+
 ## 4. Clearance
 
 `nodes/aircraft_motion/neighborhood.py` (FR-W4); also `metrics.pairwise_clearances`.
@@ -66,15 +72,18 @@ c_ij < 0 means the bodies overlap.
 
 where r̂_ji = (p_i − p_j)/(‖p_i − p_j‖ + ε) points from j to i (unit up to ε), cos θ_ij = r̂_ji·(v_j − v_i)/(‖r̂_ji‖·‖v_j − v_i‖ + ε), and ε = 1e-10.
 
-**The tracking length L** (default: the aircraft radius r = 2.08 m) is the only length of the attraction. In acceleration units k_p = a_max/L and k_d = a_max/V = 2√k_p, so the tracker is **critically damped** (ζ = 1) at every speed, with ω_n = √(a_max/L) = 1.65 rad/s for the default aircraft. Geometric readings:
+**The tracking length L** (default: the aircraft radius r = 2.08 m) is the only length of the attraction. In acceleration units k_p = a_max/L and k_d = a_max/V = 2√k_p, so the *ideal continuous linear loop* (no saturation, no sampling, no neighbours) is **critically damped** (ζ = 1) at every speed, with ω_n = √(a_max/L) = 1.65 rad/s for the default aircraft. The real closed loop differs: a_max, v_max and j_max saturate, decisions are held for Δt_d, and repulsions are added. Geometric readings:
 - a position error of L commands full acceleration;
-- when the reference accelerates at a_max, the steady lag is a_max/k_p = L (the error constant of a PD loop on a double integrator), so with L = r the aircraft stays within its own body of the reference;
+- when the reference accelerates at a_max, the steady lag of the ideal loop is a_max/k_p = L (the error constant of a PD loop on a double integrator);
 - √(a_max·L) is the speed gained accelerating at a_max over L/2, which sets the velocity scale V.
 
 **Properties that matter for the results:**
-- The repulsion of one neighbor is of order a_max (factor 2^(−c/d_safe) ≤ 1, times 1 + closing term). An error of about L already produces an attraction of the same size, so **L bounds how far avoidance can push a compliant aircraft away from its reference**. With L = r compliant aircraft follow their references almost rigidly; their safety then rests on the reference being feasible (X3, `architecture.md` §12.4).
+- **L is a gain scale, not a geometric bound** (decision B1). The repulsion of one neighbour is of order a_max (factor 2^(−c/d_safe) ≤ 1, times 1 + closing term), and an error of about L produces an attraction of the same size. So, against **one** neighbour in free flow, the error stays of order L. Nothing bounds ‖p − p_r‖ by L in general: repulsions of several neighbours add up, the reference can demand more than a_max or j_max allow, and decisions are discrete.
+  - *Positive example:* X1 and X2 keep e_p within their pre-registered tolerances. This is evidence for those scenarios, not a bound.
+  - *Negative example (measured, A0 blocked corridor):* the lead aircraft of a jammed formation ends 6.03 m (2.9 L) ahead of its stopped reference. The aircraft behind it push it, and it comes within 1.17 m of the obstacle (an airspace loss of separation, §11).
+  - **Consequence:** the safety of a compliant aircraft rests on its reference being feasible **and** on the summed repulsion staying small. The second condition fails in a jam.
 - **Previous law (until `720e1df`):** f_att = −(p − p_r)/d_safe − (v − v_r)/(‖v‖ + ‖v_r‖ + ε). Its proportional gain came from the safety distance (steady lag up to d_safe = 55 m) and its damping fell with speed (ζ ≈ 0.295 at 15 m/s); it failed X1 (`docs/analysis/x1_compliant_pilot.md`).
-- Neighbors are taken within *surface* clearance d_safe = 55.3 m. At cruise, the formation spacing s* = 43.6 m centre to centre is a surface clearance of 43.6 − 2·2.08 = 39.4 m < d_safe, so compliant aircraft repel each other at nominal spacing (open decision S-02; 39.4 m is the minimum clearance measured in X2).
+- Neighbors are taken within *surface* clearance d_safe = 55.3 m. At the operating spacing (M3 lane: s = 14.7 m centre to centre, a surface clearance of 10.5 m) every formation member is inside the neighbours' interaction distance, so compliant aircraft of a formation repel each other at nominal spacing. Decision S-02/F2: kept as is (each aircraft reacts to the others).
 - Non-compliant pilots implement the same `Pilot` interface and receive `reference = None` (FR-P4).
 
 ## 6. Planned reference speed
@@ -119,16 +128,30 @@ The reference position is always put back on the lane axis: p_r = O_lane + x'·d
 
 ## 9. Leader, obstacles, the floor and infeasibility
 
-- **Effective leader** (`_find_leader`, FR-R3): the nearest object strictly ahead (g > 0) along the axis among the in-transit references of the formation that lie within the lane, and the lane's obstacles. An object level with or behind the reference is never its leader.
+- **Effective leader** (`_leaders`, decision F6; the scan `_find_leader` is kept as the test oracle; FR-R3): the nearest object strictly ahead (g > 0) along the axis among the in-transit references of the formation that lie within the lane, and the lane's obstacles. An object level with or behind the reference is never its leader.
 - **Obstacles** (`simulation/obstacles.py`, FR-S5): active aircraft that occupy the lane and do not belong to its formation. Occupancy: 0 ≤ s ≤ L and lateral distance ≤ width/2 + r.
 - **Stopping at the floor** (`_limit_to_stop_at_floor`, decisions S11 and S14). The IDM gap is a soft target: alone, a reference reaches slot(v_min) behind a stopped leader still at ≈ 4.9 m/s. Before integrating, the acceleration is limited so that the next speed does not exceed the discrete stopping speed
 
   v_stop = v_l + v_b,   v_b²/(2·b_max) + (3/2)·h·v_b = x_floor − x,   x_floor = x_l − slot(v_min)
 
   (continuous limit √(2·b_max·(x_floor − x)), the same braking envelope as the destination in §6), and never below −b_max. The reference therefore brakes at most at b_max and stops at x_floor: it **brakes and waits**, and accelerates again by itself when the leader leaves.
-- **Floor backstop** (`_respect_floor`): if an update would still end inside the floor (an obstacle appearing inside it, where braking at b_max is not enough), the reference stops at the floor, moving no faster than the leader; a reference already inside the floor **stays where it is, at rest**. The lane's minimum separation is never violated by a reference.
-- **Floor intrusions** (FR-R5, decided 2026-10-17): whenever a reference is, or would be, inside the floor by more than 1e-6 m (an obstacle appearing inside it), the event is **recorded, not raised**: `Simulation.floor_intrusions` holds one `FloorIntrusion(time, aircraft, leader, gap, floor)` per onset. References cannot collide; physical collisions are measured on aircraft (§4, §11). (`InfeasibleSeparation` was removed: with the floor it could no longer be reached.)
-- **Destination** (`_update_destinations`, FR-R6): a reference with x ≥ L is placed at the lane destination with velocity v_min·d and is no longer propagated. Held references are not leaders (open question 1).
+- **Floor backstop** (`_respect_floor`): if an update would still end inside the floor (an obstacle appearing inside it, where braking at b_max is not enough), the reference stops at the floor, moving no faster than the leader; a reference already inside the floor **stays where it is, at rest**.
+- **What the floor guarantees, and under which conditions** (decision B2):
+  - a reference never moves deeper into the floor of its leader;
+  - braking at b_max keeps it out whenever braking at b_max from its current state can stop it before the floor. This is tested from 5 to 20 m/s behind a stopped leader in both update schemes; it is not proven for every leader motion;
+  - an object that *appears* inside the floor puts the reference there. The reference is then held at rest: a corrective intervention on a virtual object, not a manoeuvre an aircraft could fly.
+  - The aircraft keeps its own limits (a_max, j_max) and does not follow the freeze instantly. Its safety is measured separately by the aircraft metrics (§11).
+  - *Positive example:* X3, where a reference approaching a hovering aircraft stops 11.368 m from it, braking at most at b_max, and records no intrusion.
+  - *Negative example:* an obstacle activated 6 m ahead of a reference. The intrusion is recorded once, and the reference freezes inside the floor.
+- **Floor intrusions** (FR-R5; decisions F3 and A2): a geometric condition, independent of leader selection. With g = x_k − x_i the centre gap along the axis from the reference i (after its unconstrained update) to an object k (its leader, or any lane obstacle):
+
+  −(r_i + r_k) < g < slot(v_min) − 10⁻⁶ m
+
+  This covers an object ahead within the floor, an object level with the reference, and an object behind it whose body still overlaps the reference's along the axis. Leader selection stays strictly ahead (g > 0, the IDM divides by g), so a level or trailing obstacle is recorded but does not freeze the reference.
+  - *Positive examples* (recorded): an obstacle 6 m ahead; an obstacle exactly level (g = 0); an obstacle 4.15 m behind (bodies overlap, r_i + r_k = 4.16 m).
+  - *Negative examples* (not recorded): an obstacle 11.38 m ahead (outside the floor); an obstacle 4.17 m behind.
+  - The event is **recorded, not raised**: `Simulation.floor_intrusions` holds one `FloorIntrusion(time, aircraft, leader, gap, floor)` per onset and pair (`leader` names the object k). References cannot collide; physical collisions are measured on aircraft (§4, §11). (`InfeasibleSeparation` was removed: with the floor it could no longer be reached.)
+- **Destination** (`_update_destinations`, FR-R6): a reference with x ≥ L is placed at the lane destination with velocity v_min·d and is no longer propagated. Held references are not leaders (`architecture.md` §13, item 1: decided).
 
 ## 10. Arrival and mission completion
 
@@ -153,14 +176,24 @@ Checked at decision boundaries; the mission is removed and the aircraft deactiva
 
 A lane with N_max = 0 or N_av = 0, or with v_max < v_min, is rejected. Example (M3 lane, 500 m, R = 0.2): N_max = 43, N_av = 34, s = 14.71 m, v_op = 6.65 m/s. Higher R means fewer aircraft at a higher speed (R = 0.5: 21 at 10.3 m/s).
 
-**Admission by space** (decision F5, 2026-10-17):
-- the next aircraft in the queue enters when every active aircraft is at least the design spacing **s = L/N_av** from the lane origin, centre to centre (`admission_spacing`, `entry_clear`); since N_av ≤ N_max, s ≥ slot(v_min);
+**Admission** (decisions F5 and A1, 2026-10-17). The next aircraft in the queue enters only when both conditions hold:
+1. **Capacity:** the lane holds fewer than N_av missions (`lane_has_capacity`; `lane_occupancy` counts the lane's references, including those held at the destination). The reserve R is an *operational occupancy limit*, not a separation guarantee.
+2. **Entry spacing:** every active aircraft is at least the design spacing **s = L/N_av** from the lane origin, centre to centre (`admission_spacing`, `entry_clear`). Since N_av ≤ N_max, s ≥ slot(v_min).
+
+*Positive example:* the A0 blocked corridor (M3 lane, hovering aircraft at 480 m, 3600 /h) holds at most 34 = N_av missions. Before A1 it reached 41: compressed traffic freed the entry while the lane was already full.
+*Negative example:* a lane with room at the entry but N_av missions inside admits nobody. A lane below N_av with an aircraft 10 m from the origin admits nobody either.
+
+Further rules:
 - there is no time headway; s/v_op (design headway) and v_op/s (design flow) are reference values only;
 - admitted aircraft start at the corridor origin at v_min.
 
 **Metrics.**
 - **collision:** c_ij < 0 in a sample; **minimum clearance:** min of c_ij over all pairs and samples;
-- **loss of separation:** consecutive aircraft of a corridor (by progress) whose centre gap is below slot(v) of the follower (its own lane's v_min);
+- **formation loss of separation** (operational): consecutive members of one lane formation, ordered by progress, whose centre gap is below the follower's slot(v), with its own lane's v_min;
+- **airspace loss of separation** (physical, decision A3): any two active aircraft, with or without a mission, in any lane or none, with c_ij < c_min. By default c_min = v_min·t_react + v_min²/(2·b_max) (the floor clearance, slot(v_min) − 2r, with the smallest lane v_min; 7.21 m for the default aircraft at v_min = 5 m/s). A policy value can replace it (`TrafficRecorder.separation_minimum`).
+  - The three levels nest: a collision (c < 0) is also an airspace loss. A formation loss is speed-dependent and can occur without a physical loss.
+  - *Positive examples* (counted as airspace losses): a cooperative aircraft 7.2 m from a hovering one; two cooperative aircraft of different formations 1 m apart.
+  - *Negative example:* the earlier definition, which counted only consecutive missions of one corridor. A cooperative aircraft 1 m from a non-cooperative one gave zero losses (second external review, point 3).
 - **mean travel speed:** Σ (L − s_first) / Σ (t_removed − t_first), from the mission's first sample to its removal boundary; the distance is to the arrival line, not the path flown;
 - entry and completion times are stamped at the decision boundary where the mission starts or is removed.
 

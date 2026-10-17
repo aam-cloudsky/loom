@@ -282,7 +282,10 @@ def decision_interval(scenario, simulation, registry, missions, corridors, cfg):
   - `ballistic`: ballistic update with a stopping rule, as in MovSim's `Vehicle.updatePositionAndSpeed`: advance = v·h + ½·a·h² if a·h ≥ −v, otherwise −v²/(2a); v ← clip(v + a·h, 0, v_max).
 
   The ballistic scheme gives the correct stopping position. It does not by itself guarantee stopping before the leader (X3, §12.4).
-- **The floor is never crossed (FR-R5, decisions S11 and S14).** A reference brakes (at most at b_max) to stop at slot(v_min) behind its leader; an update that would still end inside the floor stops at the floor, and a reference already inside it stays at rest. Floor intrusions (an obstacle appearing inside the floor) are recorded as `FloorIntrusion` events in `Simulation.floor_intrusions` (detect only); `InfeasibleSeparation` was removed.
+- **The floor (FR-R5; decisions S11, S14, A2 and B2).**
+  - **What it guarantees.** A reference never moves deeper into the floor slot(v_min) behind its leader. It brakes, at most at b_max, to stop at the floor whenever that is physically possible. An update that would still end inside the floor stops at the floor.
+  - **Condition.** An object that *appears* inside the floor puts the reference there. The reference is held at rest: a corrective intervention on a virtual object. The aircraft keeps its own limits, and its safety is measured by the aircraft metrics (`equations.md` §11).
+  - **Detection.** Floor intrusions are geometric, independent of leader selection: −(r_i + r_k) < g < slot(v_min), with g the gap from the reference to the object. They are recorded as `FloorIntrusion` events in `Simulation.floor_intrusions` (detect only). `InfeasibleSeparation` was removed.
 - **Methodology note.** BlueSky *selects* between autopilot and conflict-resolution commands. Loom's compliant pilot *sums* attraction and repulsion. Selection-based pilots and velocity-obstacle methods (ORCA/RVO2) are possible future comparisons.
 
 ---
@@ -661,26 +664,58 @@ With the stiffer pilot the jolt limit binds in 6–10 % of the steps in traffic,
 
 **Reading:**
 - **Saturation ≈ 1080 /h** (66 % of the design flow v_op/s = 1627 /h; 1185 /h with the time headway). Each entry now waits until the previous aircraft is 14.7 m from the origin. Entering at 5 m/s and accelerating, it takes ≈ 3.3 s to get there (3600/3.33 ≈ 1080 /h). The time headway admitted at ≈ 11.4 m.
-- The minimum clearance is now ≈ 10.6 m = s − 2r: aircraft are never closer than the design spacing at entry. Previously it was 7.2 m, the floor.
+- The minimum clearance is now ≈ 10.6 m = s − 2r in free flow: at entry, aircraft are never closer than the design spacing. Previously it was 7.2 m, the floor. This is a measured result for this lane and demand, not a bound: a blockage compresses traffic further (§12.9).
 - No collision, overlap, loss of separation or floor intrusion at any demand.
 - Wall time ≈ 131 s per 360 s level in saturation, ≈ 41 decision rounds per second (was 330 s, ≈ 16).
 
+### 12.9 Third review round: occupancy, geometric intrusion, airspace separation, test categories (2026-10-17)
+
+**Source:** two external reviews of the plan in `references/raw/discussions/2026-10-17_second_external_review/`. Decisions and rejected options are in `decisions.md` (A0–A4, B1–B6, C1).
+
+**A0, blocked-corridor probe (before any change).**
+- **Setup:** M3 lane, a hovering non-cooperative aircraft at 480 m, Poisson demand 3600 /h, 240 s.
+- **Before A1:** occupancy reached **41** missions on a lane with N_av = 34 (N_max = 43). The compressed traffic freed the entry while the lane was full.
+- **After A1 (`fb2e34d`):** occupancy is capped at **34**. There were no collisions, overlaps or floor intrusions, before or after.
+
+**Finding (both runs).** The minimum surface clearance was **1.17 m**, between the lead aircraft and the obstacle at t ≈ 103.6 s:
+- the lead's reference was stopped at the floor (468.63 m = 480 − 11.37);
+- the aircraft itself was at 474.66 m, 6.03 m (2.9 L) ahead of it, with five neighbours inside d_safe.
+
+The repulsion of the aircraft behind pushes the lead forward (`equations.md` §5: L is a gain scale, not a bound). Under A3 this counts as an airspace loss of separation. It was not "fixed" (§13, item 15): it is a result.
+
+**Implemented:**
+- **A1** (`fb2e34d`): admission requires occupancy < N_av and an entry clear by s.
+- **A2** (`7d043a4`): floor intrusions are geometric, −(r_i + r_k) < g < slot(v_min). A level obstacle is recorded once and the reference moves on.
+- **A3** (`8e71177`): *formation* loss of separation, the operational, speed-dependent slot within one formation, is kept. *Airspace* loss of separation is new: c_ij < c_min over all active pairs, with c_min = the floor clearance by default (7.21 m) or a policy value. Collisions are included.
+- **A4** (`9ae18e9`): four test categories (`testing.md`).
+  - Regression snapshots of the X1–X3 criterion outcomes.
+  - Acceptance tests for FR-S1 (blocked lane ≤ N_av) and Q10 (observers leave the state bit-identical).
+  - Experiments never gate the suite.
+
+**Unchanged results:**
+- G6 is bit-identical after each step.
+- X1, X2 and X3 do not use admission and pass as before.
+- In M3, occupancy never exceeds 27 < 34, so the cap does not bind and the results of §12.8 stand. In free flow the airspace metric equals the minimum clearance check: 10.6 m > c_min = 7.21 m.
+
 ## 13. Open questions
 
-1. Should a reference held at the destination act as a leader for the references behind it?
-2. ~~Admission parameters / R applied twice~~ — **decided 2026-10-17** (§12.7): R applies only to the count; headway (L/N_av)/v_op. Open: values of v_min and R for real scenarios.
-3. Coupling: keep sequential, or switch to simultaneous?
-4. Split and merge (future): move the reference between formations, or create a new one? Invariant 3 must hold either way.
-5. ~~Standstill distance~~ — **decided 2026-10-17** (§12.7): s0 = slot(v_min); references stop at the floor and wait. X3 passes.
-6. ~~X1 outcome~~ — **decided 2026-10-17** (§12.6): entry at v_min and a critically damped attraction with tracking length L. Open sub-question: the value of L (L = r makes compliant aircraft nearly rigid followers; a larger L lets avoidance deflect them).
-7. ~~Completion when the aircraft arrives before its reference~~ — **decided 2026-10-17**: success.
-8. ~~S-02~~ — **decided 2026-10-17: keep as is.** Compliant aircraft of a formation repel each other (d_safe = 55.3 m vs ≈ 10 m surface spacing at v_op), deflection below the radius; Davi: each reacts to the others and deviates as needed.
-9. ~~Corridor saturation~~ — **decided 2026-10-17: accepted.** The designed capacity (L/N_av at v_op) is an optimistic estimate; the measured saturation (≈ 1185 /h, 73 %) is the model's answer, explained by the IDM equilibrium below v_op and the entry spacing h·v_min < slot(v_min) (§12.7). No change to the IDM or to the headway.
-10. **Write discipline is a convention.** Domain objects are mutable and shared; the one-writer rule (§7) is not enforced. An observer or dispatch policy *can* mutate state it should only read. Enforcement (read-only views, copies) would cost performance and is not done.
-11. **Compliant by configuration vs compliant by observation.** `CompliantPilot` names the intended behavior, not the outcome: a compliant aircraft can still leave its lane or lag its reference. Conformance should be measured on trajectories (rules, tolerances, durations), separately from the pilot type. Not yet implemented.
-12. ~~Jolt limit~~ — **decided 2026-10-17**: kept. j_max is to be justified as the aircraft's attitude response.
-13. ~~InfeasibleSeparation~~ — **decided 2026-10-17:** replaced by `FloorIntrusion` events (detect only, one per onset). M3 at 2400 /h (150 s, 30 aircraft) and X3 record none.
-14. **Performance (NFR-1)** — the O(N²) leader search (57 % of the time) was replaced by an event-maintained order (§12.8): 2.2× faster under the profiler, ≈ 41 decision rounds per second with ~23 aircraft. Next hot spots: per-reference NumPy work in reference motion (43 %) and aircraft motion (40 %), `profile_m3_after_leader_order.txt`. Target 300 not met.
+Status on 2026-10-17, after the third review round (§12.9). Struck-through items are decided. Each decision is recorded with its motivation, trade-offs and rejected options in `decisions.md`.
+
+1. ~~Should a reference held at the destination lead the references behind it?~~ — **No** (D-10 in `decisions.md`). The lane ends at the destination, Q7 completes the mission when the aircraft crosses L, and F6 keeps held references out of the in-transit order.
+2. ~~Admission parameters / R applied twice~~ — **decided** (§12.7, §12.8, A1): R applies only to the count. Admission requires occupancy < N_av **and** an entry clear by s = L/N_av; there is no time headway. Values of v_min and R for real scenarios are **scenario inputs** (the policy under study), not model decisions.
+3. ~~Coupling: sequential or simultaneous?~~ — **sequential** (D-11). No defect has been traced to it, and AD-7 says to measure before changing.
+4. Split and merge (future): **design choice recorded, not derived** (D-12). Moving the same reference between formations is preferred, because it keeps the reference's state and identity and invariant 3 holds. It does not follow logically from the mission's identity: a mission could also keep its identity with a new reference. Revisit when lane changes are implemented (roadmap step 5).
+5. ~~Standstill distance~~ — **decided** (§12.7): s0 = slot(v_min); references stop at the floor and wait.
+6. ~~X1 outcome and the value of L~~ — **decided**: entry at v_min, a critically damped attraction (ideal loop), L = r. L is a gain scale, not a bound (`equations.md` §5).
+7. ~~Completion when the aircraft arrives before its reference~~ — **decided**: success.
+8. ~~S-02~~ — **decided: keep as is.** Compliant aircraft of a formation repel each other at nominal spacing. Measured consequence: in a jam, the summed repulsion pushes the lead aircraft ahead of its stopped reference (§12.9).
+9. ~~Corridor saturation~~ — **decided: accepted as the model's answer.** With admission by space (F5), a saturated lane carries ≈ 1080 /h, 66 % of the design flow 1627 /h (§12.8). The design flow is an optimistic estimate.
+10. ~~Write discipline is a convention~~ — **kept as a convention, now tested** (D-13): `test_q10_observers_do_not_change_the_state` checks that a run with the recorder attached is bit-identical to one without. Read-only views or copies would cost performance (NFR-1).
+11. **Compliant by configuration vs compliant by observation.** Conformance should be measured on trajectories (rules, tolerances, durations), separately from the pilot type. **Open:** roadmap step 4.
+12. ~~Jolt limit~~ — **decided: kept** (S1). The physical justification is in `equations.md` §3. The value j_max = 20 m/s³ (τ = a_max/j_max ≈ 0.28 s) is an **explicit experimental hypothesis** (B5).
+13. ~~InfeasibleSeparation~~ — **decided:** replaced by detect-only `FloorIntrusion` events, defined geometrically (A2).
+14. **Performance (NFR-1)** — **open.** ≈ 41 decision rounds per second with ~23 aircraft (target 300). Next hot spots: reference motion (43 %) and aircraft motion (40 %). Proposed first step: scalar arithmetic on the lane axis (roadmap D2).
+15. **Pilot behavior in a jam** (new, §12.9) — **open, deliberately not changed in this round.** The summed repulsion of a compressed formation pushes its lead aircraft into the obstacle's vicinity (1.17 m surface clearance). The review advised not to touch the pilot now; the case is kept as an experiment result for roadmap step 4.
 
 ---
 
