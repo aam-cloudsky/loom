@@ -50,6 +50,7 @@ X3_OUTCOMES = {
     "final reference speed (m/s)": True,
     "min surface clearance aircraft-obstacle (m)": True,
 }
+X2_DESIRED_GAP_OUTCOMES = dict.fromkeys(X2_SEQUENTIAL_OUTCOMES, True)
 X3_DEPARTURE_OUTCOMES = {
     "reference never reaches the obstacle while it is present": True,
     "min surface clearance aircraft-obstacle while present (m)": True,
@@ -109,6 +110,8 @@ def test_x2_and_x3_run_and_report_their_criteria() -> None:
     config = loom.config.load(x2.DEFAULT_CONFIG)
     result = x2.run_case(config, config.sections["experiment"]["cases"]["sequential"])
     assert outcomes(result["criteria"]) == X2_SEQUENTIAL_OUTCOMES
+    gap = x2.run_case(config, config.sections["experiment"]["cases"]["desired_gap"])
+    assert outcomes(gap["criteria"]) == X2_DESIRED_GAP_OUTCOMES
     x3 = load(EXAMPLES / "x3" / "run.py", "x3_run")
     config3 = loom.config.load(x3.DEFAULT_CONFIG)
     outcome = x3.run_scheme(config3, "ballistic")
@@ -117,6 +120,9 @@ def test_x2_and_x3_run_and_report_their_criteria() -> None:
     assert outcome["reported"]["floor_intrusions"] == 0
     leaves = x3.run_scheme(config3, "ballistic", leaves_at=130.0)
     assert outcomes(leaves["criteria"]) == X3_DEPARTURE_OUTCOMES
+    for leaves_at, expected in ((None, X3_OUTCOMES), (130.0, X3_DEPARTURE_OUTCOMES)):
+        default = x3.run_scheme(config3, "semi_implicit_euler", leaves_at=leaves_at)
+        assert outcomes(default["criteria"]) == expected
     assert leaves["reported"]["obstacle_left_at_s"] is not None
 
 

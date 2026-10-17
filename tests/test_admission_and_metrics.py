@@ -287,13 +287,14 @@ def test_admission_caps_occupancy_at_available_aircraft() -> None:
 
 
 FLOOR_CLEARANCE = 5.0 * 1.0 + 25.0 / (2.0 * A_MAX)  # v_min t_react + v_min^2/2b
+C_MIN = FLOOR_CLEARANCE - 2.08  # default c_min: less one tracking length (D-15)
 
 
 @pytest.mark.parametrize(
     ("clearance", "loss", "collision"),
     [
-        (FLOOR_CLEARANCE + 0.01, 0, 0),  # outside the minimum: no loss
-        (FLOOR_CLEARANCE - 0.01, 1, 0),  # inside the minimum, no contact
+        (C_MIN + 0.01, 0, 0),  # outside the minimum: no loss
+        (C_MIN - 0.01, 1, 0),  # inside the minimum, no contact
         (-0.5, 1, 1),  # body overlap: a collision is also a loss
     ],
 )
@@ -310,7 +311,7 @@ def test_airspace_loss_of_separation_covers_aircraft_without_mission(
     activate(sim.registry, hover, Position(vec(x)), Velocity(vec(0.0)))
     recorder = TrafficRecorder(sim)
     recorder.on_interval(sim)
-    assert recorder.separation_minimum == pytest.approx(FLOOR_CLEARANCE)
+    assert recorder.separation_minimum == pytest.approx(C_MIN)
     assert recorder.airspace_losses_of_separation == loss
     assert recorder.collisions == collision
     assert recorder.formation_losses_of_separation == 0  # one formation member
@@ -329,3 +330,37 @@ def test_airspace_loss_of_separation_counts_two_cooperative_formations() -> None
     recorder.on_interval(sim)
     assert recorder.airspace_losses_of_separation == 1
     assert recorder.summary()["separation_minimum_m"] == 2.0
+
+
+def test_loss_events_count_onsets_not_samples() -> None:
+    """A pair that stays in breach is one event; leaving and re-entering is two."""
+
+    sim = simulation()
+    plane = aircraft("coop")
+    start_mission(sim.registry, sim.missions, plane, sim.corridors[0], 100.0, 0.0)
+    hover = aircraft("hover", pilot=HoverPilot())
+    activate(sim.registry, hover, Position(vec(106.0)), Velocity(vec(0.0)))
+    recorder = TrafficRecorder(sim)
+    for _ in range(3):
+        recorder.on_interval(sim)  # clearance 1.84 m < c_min, three samples
+    assert recorder.airspace_losses_of_separation == 3
+    assert recorder.airspace_loss_events == 1
+    hover.position[:] = vec(150.0)  # breach ends
+    recorder.on_interval(sim)
+    hover.position[:] = vec(106.0)  # and starts again
+    recorder.on_interval(sim)
+    assert recorder.airspace_loss_events == 2
+    assert recorder.summary()["airspace_loss_events"] == 2
+
+
+def test_occupancy_counts_references_held_at_the_destination() -> None:
+    """A1: an aircraft whose reference waits at the destination is still inside."""
+
+    sim = simulation()
+    lane = sim.corridors[0].lanes[0]
+    mission = start_mission(
+        sim.registry, sim.missions, aircraft("late"), sim.corridors[0]
+    )
+    lane.formation.in_transit.remove(mission.reference)
+    lane.formation.at_destination.append(mission.reference)
+    assert lane_occupancy(lane) == 1

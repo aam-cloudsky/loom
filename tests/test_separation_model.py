@@ -196,7 +196,36 @@ def test_intrusion_is_geometric_not_tied_to_the_leader(
     """A2: -(r_i + r_k) < g < slot(v_min) is an intrusion, whoever leads."""
 
     found = _intrusions_with_obstacle_at(offset)
-    assert bool(found) is intrudes
+    assert len(found) == int(intrudes)  # one record, never two for the leader
+
+
+def test_intrusion_search_matches_brute_force_with_mixed_obstacles() -> None:
+    """A2: the bisect window and early exit agree with a direct evaluation."""
+
+    rng = np.random.default_rng(11)
+    for _ in range(200):
+        lane = corridor(cruise=1e9).lanes[0]
+        reference = ReferenceParticle(
+            Position(vec(500.0)), Velocity(vec(0.0)), 20.0, A_MAX, A_MAX, 1.0, R
+        )
+        lane.formation.in_transit.append(reference)
+        obstacles = []
+        for index in range(int(rng.integers(1, 6))):
+            body = aircraft(f"o{index}", vec(500.0 + rng.uniform(-30.0, 40.0)))
+            object.__setattr__(body, "radius", float(rng.uniform(0.3, 12.0)))
+            obstacles.append(body)
+        events = reference_motion.advance(lane, obstacles, DT)
+        found = {e.leader.id for e in events if isinstance(e.leader, Aircraft)}
+        assert len(found) == len(events)
+        reached = float(reference.position[0])  # at rest or frozen: unchanged
+        expected = {
+            o.id
+            for o in obstacles
+            if -(R + o.radius)
+            < float(o.position[0]) - reached
+            < slot(0.0, 5.0, 1.0, A_MAX, R, o.radius) - 1e-6
+        }
+        assert found == expected
 
 
 def test_a_level_obstacle_is_recorded_once_and_the_reference_moves_on() -> None:

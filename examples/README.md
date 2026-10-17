@@ -38,10 +38,14 @@ seeing results turns a test into a fit.
 | `x3/` | Does a reference stop behind a hovering aircraft, wait, and resume when it leaves? | pass (stops at slot(v_min) = 11.37 m; both schemes, both cases) |
 | `m3_flow/` | How much traffic does the corridor carry? | measurement: saturates near 1080 aircraft/h (admission by space), no loss of separation of either kind |
 
-**Tests and results are different evidence.** `tests/test_examples.py` checks
-that each example runs and reports its criteria; it passes whether the
-criteria pass or fail. The results in this table come from running the
-examples, not from the test suite.
+**Tests and results are different evidence** (`docs/testing.md`).
+`tests/test_examples.py` checks that each example runs and that its
+pre-registered outcomes did not change (regression snapshots of X1, both X2
+cases, X3 in both schemes and both cases): an unintended change fails the
+suite, an intended one updates the snapshot and is recorded in
+`docs/decisions.md`. It does not make passing a requirement, and it pins the
+pass/fail outcomes only, not the measured values. The results in this table
+come from running the examples.
 
 ## `x1/` — one aircraft follows its reference
 

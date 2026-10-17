@@ -28,11 +28,17 @@ Safety definitions (FR-E5), used by every metric:
 * **airspace loss of separation** (physical, decision A3): any two active
   aircraft, with or without a mission, in any lane or none, whose surface
   clearance c_ij = |p_i - p_j| - r_i - r_j is below the separation minimum
-  c_min. By default c_min is the floor clearance of the fleet,
-  v_min t_react + v_min^2 / 2b with the smallest lane v_min of the
-  simulation: slot(v_min) without the bodies, the closest two aircraft of a
-  formation are meant to be. A policy value can be set instead
-  (``separation_minimum``). Collisions are included (c_ij < 0 < c_min).
+  c_min. By default c_min is the floor clearance of the fleet less one
+  tracking length, v_min t_react + v_min^2 / 2b - r, with the smallest lane
+  v_min of the simulation (decision D-15): references hold the floor
+  clearance exactly in a jam, and aircraft track them within a scale L = r.
+  A policy value can be set instead (``separation_minimum``). Collisions are
+  included (c_ij < 0 < c_min).
+
+Units: ``*_losses_of_separation`` and ``collisions`` count **pair-samples**
+(one per pair per decision interval, so they scale with the decision rate);
+``*_loss_events`` count **onsets** (a pair entering the breach; a pair that
+stays in breach counts once).
 
 The three levels nest: collision (c < 0) is an airspace loss of separation
 (c < c_min); a formation loss of separation is an operational, speed-
@@ -66,11 +72,15 @@ class TrafficRecorder:
     collisions: int = 0
     formation_losses_of_separation: int = 0
     airspace_losses_of_separation: int = 0
+    formation_loss_events: int = 0
+    airspace_loss_events: int = 0
     separation_minimum: float | None = None
     occupancy_samples: list[int] = field(default_factory=list)
     speed_samples: list[float] = field(default_factory=list)
     samples: int = 0
     _previous: set[AircraftId] = field(default_factory=set)
+    _formation_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
+    _airspace_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
 
     def on_interval(self, sim: Simulation) -> None:
         boundary = sim.time - sim.config.decision_dt
@@ -99,10 +109,18 @@ class TrafficRecorder:
             self.collisions += int(np.count_nonzero(clearances < 0.0))
             self.min_clearance = min(self.min_clearance, float(clearances.min()))
             minimum = self.airspace_separation_minimum(active)
-            self.airspace_losses_of_separation += int(
-                np.count_nonzero(clearances < minimum)
-            )
+            i, j = np.triu_indices(len(active), k=1)
+            breached = np.flatnonzero(clearances < minimum)
+            self.airspace_losses_of_separation += int(breached.size)
+            pairs = {
+                tuple(sorted((active[i[k]].id, active[j[k]].id))) for k in breached
+            }
+            self.airspace_loss_events += len(pairs - self._airspace_breaches)
+            self._airspace_breaches = pairs
+        else:
+            self._airspace_breaches = set()
 
+        formation_pairs: set[tuple[AircraftId, AircraftId]] = set()
         formations: dict[int, list[Mission]] = {}
         for mission in sim.missions.values():
             formations.setdefault(id(lane_of(mission)), []).append(mission)
@@ -121,13 +139,25 @@ class TrafficRecorder:
                 )
                 if gap < needed:
                     self.formation_losses_of_separation += 1
+                    formation_pairs.add((f.id, lead.id))
+        self.formation_loss_events += len(formation_pairs - self._formation_breaches)
+        self._formation_breaches = formation_pairs
 
     def airspace_separation_minimum(self, active: list[Aircraft]) -> float:
         """Return c_min (m, surface clearance) for the airspace metric (A3).
 
-        ``separation_minimum`` if set; otherwise the floor clearance
-        v_min t_react + v_min^2 / 2b of the (homogeneous, S13) fleet with the
-        smallest lane v_min of the simulation, fixed at the first sample.
+        ``separation_minimum`` if set. Otherwise (decision D-15) the floor
+        clearance less one tracking length,
+
+            c_min = v_min t_react + v_min^2 / 2b - r,
+
+        with the smallest lane v_min of the simulation and the fleet's
+        t_react, b and radius r (the baseline tracking length L = r, S2).
+        References hold the floor clearance exactly in a jam and aircraft
+        track them with errors of order L, so a breach smaller than L is
+        tracking noise, not a physical loss. Computed from the aircraft
+        active at the first sample with two aircraft and then fixed (the
+        fleet is homogeneous, S13); with a mixed fleet set it explicitly.
         """
 
         if self.separation_minimum is None:
@@ -136,7 +166,8 @@ class TrafficRecorder:
                 raise ValueError("no lane: set TrafficRecorder.separation_minimum")
             v_min = min(lane.min_speed for lane in lanes)
             self.separation_minimum = max(
-                v_min * a.t_react + v_min * v_min / (2.0 * a.b_max) for a in active
+                v_min * a.t_react + v_min * v_min / (2.0 * a.b_max) - a.radius
+                for a in active
             )
         return self.separation_minimum
 
@@ -178,6 +209,8 @@ class TrafficRecorder:
             "collisions": self.collisions,
             "formation_losses_of_separation": self.formation_losses_of_separation,
             "airspace_losses_of_separation": self.airspace_losses_of_separation,
+            "formation_loss_events": self.formation_loss_events,
+            "airspace_loss_events": self.airspace_loss_events,
             "separation_minimum_m": self.separation_minimum,
             "mean_occupancy": (
                 float(np.mean(self.occupancy_samples))

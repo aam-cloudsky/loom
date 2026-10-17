@@ -7,11 +7,14 @@
 | Category | What it checks | Where | Gates the suite? |
 |---|---|---|---|
 | **Unit** | Contracts, equations, invariants and known cases, each against an independent oracle where one exists | `tests/test_*.py` (unmarked) | yes |
-| **Regression** | Recorded results do not change unintentionally: G6 bit-identity, and the pre-registered X1–X3 criterion outcomes | `@pytest.mark.regression`; golden masters under `references/` | yes; an intentional change updates the snapshot and records why in `decisions.md` |
+| **Regression** | Recorded outcomes do not change unintentionally: the pre-registered pass/fail outcomes of X1, X2 (both cases) and X3 (both schemes, both cases) | `@pytest.mark.regression` in `tests/test_examples.py` | yes; an intentional change updates the snapshot and records why in `decisions.md` |
+| **Golden master (manual)** | Bit-identity of trajectories (G6) | scripts and `.npz` files kept outside the repository, in `references/` | no: run by hand before each model commit; not part of the suite |
 | **Acceptance** | Functional requirements that hold by construction on a scenario (FR-S1 occupancy cap, observers do not mutate state) | `tests/test_acceptance.py`, `@pytest.mark.acceptance` | yes |
 | **Experiment** | Scientific results, including violations and infeasible situations | `examples/*/run.py`, reports in `examples/*/output/` and `references/` | **no**: criteria are fixed before running, then evaluated and reported |
 
 Select one category with `pytest -m acceptance` or `pytest -m regression`.
+
+**Limit of the snapshots:** they pin pass/fail outcomes, not values. A measured value can drift while staying on the same side of its threshold. Value drift is caught by the golden master (trajectories) and by reading the experiment reports.
 
 ## Examples
 

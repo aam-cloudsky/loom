@@ -15,7 +15,7 @@
 | H3 | Commands are computed every decision period Δt_d and **held** for the Δt_d / h physics steps of the period (zero-order hold). | Pilots react at 15 Hz by default; physics runs at 240 Hz. |
 | H4 | References move **only along the lane axis**. | Reference equations (§6–§8) are scalar. |
 | H5 | A mission is complete when the aircraft's **longitudinal** progress reaches the corridor length. | Lateral and vertical offsets are ignored for arrival (§10). |
-| H6 | Coupling is **sequential**: in each physics step, aircraft move first; references then read the aircraft at t + h. | Provisional (open decision FR-T3). |
+| H6 | Coupling is **sequential**: in each physics step, aircraft move first; references then read the aircraft at t + h. | Decided (D-11 in `decisions.md`): kept; first order in h. A simultaneous (Jacobi) scheme is the documented alternative. |
 | H7 | **Homogeneous fleet**: every aircraft of a simulation is identical (size and performance), built from the single `aircraft` profile of the configuration (decision S13). | Lane capacity, spacing and operating speed are exact single numbers (§11). Mixed fleets are out of scope. |
 
 ---
@@ -190,9 +190,11 @@ Further rules:
 **Metrics.**
 - **collision:** c_ij < 0 in a sample; **minimum clearance:** min of c_ij over all pairs and samples;
 - **formation loss of separation** (operational): consecutive members of one lane formation, ordered by progress, whose centre gap is below the follower's slot(v), with its own lane's v_min;
-- **airspace loss of separation** (physical, decision A3): any two active aircraft, with or without a mission, in any lane or none, with c_ij < c_min. By default c_min = v_min·t_react + v_min²/(2·b_max) (the floor clearance, slot(v_min) − 2r, with the smallest lane v_min; 7.21 m for the default aircraft at v_min = 5 m/s). A policy value can replace it (`TrafficRecorder.separation_minimum`).
+- **airspace loss of separation** (physical, decision A3): any two active aircraft, with or without a mission, in any lane or none, with c_ij < c_min. By default (decision D-15) c_min = v_min·t_react + v_min²/(2·b_max) − r: the floor clearance slot(v_min) − 2r, with the smallest lane v_min, less one tracking length L = r. For the default aircraft at v_min = 5 m/s this is 7.21 − 2.08 = 5.13 m. References hold the floor clearance exactly in a jam, and aircraft track them with errors of order L, so a smaller breach is tracking noise. A policy value can replace it (`TrafficRecorder.separation_minimum`).
+  - **Units:** `*_losses_of_separation` and `collisions` count *pair-samples* (one per pair and decision interval, so they scale with the decision rate). `*_loss_events` count *onsets*: a pair that stays in breach counts once.
+  - **Known behavior of the formation metric:** in a jam, followers sit at the floor slot(v_min) and their tracking jitter crosses it, so formation losses are counted at the floor (106 onsets in a 90 s jammed 300 m lane). Read them together with the airspace metric (1 onset in the same run: the lead aircraft near the obstacle).
   - The three levels nest: a collision (c < 0) is also an airspace loss. A formation loss is speed-dependent and can occur without a physical loss.
-  - *Positive examples* (counted as airspace losses): a cooperative aircraft 7.2 m from a hovering one; two cooperative aircraft of different formations 1 m apart.
+  - *Positive examples* (counted as airspace losses): a cooperative aircraft 5.1 m from a hovering one; two cooperative aircraft of different formations 1 m apart.
   - *Negative example:* the earlier definition, which counted only consecutive missions of one corridor. A cooperative aircraft 1 m from a non-cooperative one gave zero losses (second external review, point 3).
 - **mean travel speed:** Σ (L − s_first) / Σ (t_removed − t_first), from the mission's first sample to its removal boundary; the distance is to the arrival line, not the path flown;
 - entry and completion times are stamped at the decision boundary where the mission starts or is removed.

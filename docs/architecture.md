@@ -264,7 +264,7 @@ def decision_interval(scenario, simulation, registry, missions, corridors, cfg):
 **Properties:**
 - **Decide everything, then move everything.** All commands come from the same snapshot, and all aircraft advance from the same pre-step state, then commit together. The result does not depend on aircraft order.
 - **Insertion and removal happen outside the motion phase.** This is the SUMO / MovSim pattern.
-- **Coupling is sequential (Lie / Gauss–Seidel):** aircraft first, then references, which see aircraft at t+h. It is first order in h. A simultaneous (Jacobi) scheme is the documented alternative; the choice is still provisional.
+- **Coupling is sequential (Lie / Gauss–Seidel):** aircraft first, then references, which see aircraft at t+h. It is first order in h. A simultaneous (Jacobi) scheme is the documented alternative; sequential coupling is kept (D-11 in `decisions.md`).
 
 ---
 
@@ -363,7 +363,7 @@ examples/                           consumers of the public API (see examples/RE
 
 ## 12. Implementation history and experiments
 
-This section is historical up to §12.2 and records evidence from §12.1 on.
+This section is historical up to §12.2 and records evidence from §12.1 on. Each subsection is a **dated record**: the definitions it uses were current when it was written. Definitions superseded since (loss of separation over d(v), "open decision S-02", `InfeasibleSeparation` as a criterion, the time headway) are kept as written; the current definitions are in `equations.md` and the history of changes in `decisions.md`.
 
 **Two kinds of evidence (do not confuse them).** The test suite (`pytest`) checks that the code does what it specifies: contracts, invariants, formulas against hand-computed values, determinism, and that each experiment *runs and reports* its criteria. It does **not** require the experiments to pass. Whether the model meets an experiment's criteria (§12.1, §12.3, §12.4) is a separate result, recorded below. A green test suite is therefore verification of the implementation, not validation of the model.
 
@@ -686,7 +686,7 @@ The repulsion of the aircraft behind pushes the lead forward (`equations.md` §5
 **Implemented:**
 - **A1** (`fb2e34d`): admission requires occupancy < N_av and an entry clear by s.
 - **A2** (`7d043a4`): floor intrusions are geometric, −(r_i + r_k) < g < slot(v_min). A level obstacle is recorded once and the reference moves on.
-- **A3** (`8e71177`): *formation* loss of separation, the operational, speed-dependent slot within one formation, is kept. *Airspace* loss of separation is new: c_ij < c_min over all active pairs, with c_min = the floor clearance by default (7.21 m) or a policy value. Collisions are included.
+- **A3** (`8e71177`): *formation* loss of separation, the operational, speed-dependent slot within one formation, is kept. *Airspace* loss of separation is new: c_ij < c_min over all active pairs, with c_min by default the floor clearance less one tracking length (5.13 m; D-15, after the independent review found the floor clearance itself counted tracking noise in a jam) or a policy value. Collisions are included. Losses are reported as pair-samples and as onset events.
 - **A4** (`9ae18e9`): four test categories (`testing.md`).
   - Regression snapshots of the X1–X3 criterion outcomes.
   - Acceptance tests for FR-S1 (blocked lane ≤ N_av) and Q10 (observers leave the state bit-identical).
@@ -695,7 +695,7 @@ The repulsion of the aircraft behind pushes the lead forward (`equations.md` §5
 **Unchanged results:**
 - G6 is bit-identical after each step.
 - X1, X2 and X3 do not use admission and pass as before.
-- In M3, occupancy never exceeds 27 < 34, so the cap does not bind and the results of §12.8 stand. In free flow the airspace metric equals the minimum clearance check: 10.6 m > c_min = 7.21 m.
+- In M3, occupancy never exceeds 27 < 34, so the cap does not bind and the results of §12.8 stand. In free flow there is no airspace loss: the minimum clearance 10.6 m > c_min = 5.13 m.
 
 ## 13. Open questions
 

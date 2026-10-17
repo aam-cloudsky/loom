@@ -26,7 +26,7 @@ Start here. Every document in this repository has one of four statuses:
 | Document | Status | Notes |
 |---|---|---|
 | `../README.md` | current | |
-| `architecture.md` | current | §12 up to §12.2 is history; §12.1–§12.5 are criteria and results |
+| `architecture.md` | current | §1–§11 and §13 describe the current code; §12 is a dated record (criteria and results per round; definitions there may be superseded, see `decisions.md`) |
 | `equations.md` | current | replaces `legacy/flight_dynamics_docs/equations.md` |
 | `decisions.md` | current | decision history (newest last); every new decision is appended there |
 | `testing.md` | current | test categories (decision A4) |

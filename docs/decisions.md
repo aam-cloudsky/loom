@@ -61,6 +61,7 @@ Full discussions are kept outside the repository, in `references/raw/discussions
 | D-12 | 2026-10-17 | Split and merge move the same reference (design choice, not derivation) | proposed for roadmap step 5 | §3 |
 | D-13 | 2026-10-17 | The one-writer rule stays a convention, now tested | active | §3 |
 | D-14 | 2026-10-17 | Keep this decision history, in this format | active | §3 |
+| D-15 | 2026-10-17 | Default c_min = floor clearance less one tracking length; losses also reported as onset events | active | §3 |
 
 ## 3. Decisions of the third review round (2026-10-17)
 
@@ -92,7 +93,7 @@ Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, t
   - Detecting an unsafe state and choosing whom to follow are different responsibilities (third review).
   - Before this change, a level obstacle went unrecorded.
 - **Against (−).**
-  - Detection now has its own scan over the lane obstacles (cheap: usually zero or one obstacle).
+  - Detection now has its own scan over the lane obstacles: a bisect window per reference, O(N·k) with k obstacles in the window (sorted positions and the largest radius are computed once per step).
 - **Trade-offs.**
   - The IDM keeps its g > 0 domain.
   - A level or trailing obstacle is recorded but does not freeze the reference, so the reference moves on.
@@ -108,7 +109,7 @@ Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, t
 - **Decision.**
   - *Formation* loss (operational): consecutive members of one formation closer than the follower's slot(v).
   - *Airspace* loss (physical): any two active aircraft with c_ij < c_min.
-  - By default c_min = v_min·t_react + v_min²/(2b), the floor clearance, 7.21 m for the default aircraft. A policy value can replace it.
+  - The default c_min is set by D-15 (5.13 m for the default aircraft). A policy value can replace it.
 - **For (+).**
   - Non-cooperative aircraft and different formations (future opposite lanes) are covered.
   - Collision ⊂ airspace loss, and the formation loss is a separate, operational measure.
@@ -122,7 +123,7 @@ Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, t
   - The speed-dependent slot for arbitrary pairs: a non-cooperative aircraft has no follower or leader role.
   - Extending the old metric: mixes two meanings.
 - **Examples.**
-  - (+) A cooperative aircraft 7.2 m from a hovering one is counted.
+  - (+) A cooperative aircraft 5.1 m from a hovering one is counted.
   - (+) Two cooperative aircraft 1 m apart in different formations are counted.
   - (−) The old metric gave zero in both cases.
 
@@ -225,3 +226,25 @@ Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, t
 - **Examples.**
   - (+) An entry with for, against, trade-offs, rejected options and examples.
   - (−) A commit message as the only record of a decision.
+
+### D-15. Default c_min and loss events (after the independent review)
+- **Decision.**
+  - Default c_min = v_min·t_react + v_min²/(2b) − r, 5.13 m for the default aircraft.
+  - Both loss metrics are also reported as *onset events* (a pair entering the breach), next to the pair-sample counts.
+- **For (+).**
+  - The independent review showed that the first default, the floor clearance (7.21 m), is exactly where references stop in a jam. Aircraft tracking jitter of a few centimetres then counted thousands of "losses": 3019 pair-samples in a 90 s jammed lane.
+  - With D-15, the same run counts 925 pair-samples but **1 event**, the lead aircraft pushed towards the obstacle, which is the real physical case (1.44 m clearance).
+  - Events do not scale with the decision rate.
+- **Against (−).**
+  - The tolerance uses the tracking length L = r, which B1 says is a scale, not a bound. So the threshold is a modelling convention, not a derived limit.
+  - The formation metric still counts jitter at the floor in jams (106 onsets in that run).
+- **Trade-offs.**
+  - The airspace metric becomes interpretable (one event per real approach), at the cost of a convention tied to L.
+  - A policy value overrides it.
+- **Rejected.**
+  - Keeping the floor clearance: the count would be dominated by tracking noise.
+  - c_min = r alone (an NMAC-like threshold): it measures near-collision, not loss of separation.
+  - Adding the same tolerance to the formation metric: it changes an established operational definition (S10). It is left for a later decision, and the jitter is documented instead.
+- **Examples.**
+  - (+) A cooperative aircraft 5.1 m from a hovering one is one event however long it stays.
+  - (−) Counting 3019 losses for one jam.

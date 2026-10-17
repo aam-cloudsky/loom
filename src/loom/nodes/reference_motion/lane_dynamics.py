@@ -129,6 +129,8 @@ class LaneDynamics:
             (cls._longitudinal_position(particle=obstacle, lane=lane), index)
             for index, obstacle in enumerate(obstacles)
         )
+        obstacle_positions = [position for position, _ in ranked_obstacles]
+        reach = max((obstacle.radius for obstacle in obstacles), default=0.0)
 
         for particle, leader in zip(lane.formation.in_transit, leaders, strict=True):
             position = cls._longitudinal_position(
@@ -190,6 +192,8 @@ class LaneDynamics:
                     reached=float(np.dot(next_position - lane.origin, lane.direction)),
                     obstacles=obstacles,
                     ranked=ranked_obstacles,
+                    positions=obstacle_positions,
+                    reach=reach,
                 )
 
             if leader is not None:
@@ -232,17 +236,19 @@ class LaneDynamics:
         reached: float,
         obstacles: Sequence[Aircraft],
         ranked: list[tuple[float, int]],
+        positions: list[float],
+        reach: float,
     ) -> list[Intrusion]:
         """Floor intrusions by lane obstacles other than the leader (A2).
 
         Geometric test -(r_i + r_k) < g < slot(v_min) - tolerance on the gap
         g = x_k - reached (see ``Intrusion``); the leader is handled by the
         floor logic of ``_next_particle_states``. ``ranked`` holds the
-        obstacles' axis positions, sorted, with their indices.
+        obstacles' axis positions, sorted, with their indices; ``positions``
+        the sorted positions alone and ``reach`` the largest obstacle radius
+        (both computed once per step).
         """
 
-        reach = max(obstacle.radius for obstacle in obstacles)
-        positions = [position for position, _ in ranked]
         first = bisect_left(positions, reached - particle.radius - reach)
         found: list[Intrusion] = []
         for position, index in ranked[first:]:
