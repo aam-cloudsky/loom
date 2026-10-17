@@ -105,16 +105,12 @@ def run_level(config: loom.LoadedConfig, per_hour: float) -> dict[str, Any]:
     sim, demand = build(config, per_hour)
     recorder = loom.TrafficRecorder(sim)
     started = time.perf_counter()
-    error = None
-    try:
-        loom.run(
-            sim,
-            float(settings["duration"]),
-            dispatch=demand,
-            on_interval=recorder.on_interval,
-        )
-    except loom.InfeasibleSeparation as exc:
-        error = str(exc)
+    loom.run(
+        sim,
+        float(settings["duration"]),
+        dispatch=demand,
+        on_interval=recorder.on_interval,
+    )
     delays = [r.depart_delay for r in demand.queue.admitted]
     summary = recorder.summary(warmup=float(settings["warmup"]))
     summary.update(
@@ -126,7 +122,6 @@ def run_level(config: loom.LoadedConfig, per_hour: float) -> dict[str, Any]:
             "mean_depart_delay_s": float(np.mean(delays)) if delays else None,
             "max_depart_delay_s": float(np.max(delays)) if delays else None,
             "overlap_events": len(sim.overlaps),
-            "infeasible_separation": error,
             "wall_clock_s": time.perf_counter() - started,
         }
     )

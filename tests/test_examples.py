@@ -71,6 +71,7 @@ def test_x2_and_x3_run_and_report_their_criteria() -> None:
     outcome = x3.run_scheme(config3, "ballistic")
     assert len(outcome["criteria"]) == 4
     assert outcome["reported"]["obstacle_moved_m"] == 0.0
+    assert outcome["reported"]["floor_intrusions"] == 0
     leaves = x3.run_scheme(config3, "ballistic", leaves_at=130.0)
     assert len(leaves["criteria"]) == 4
     assert leaves["reported"]["obstacle_left_at_s"] is not None
@@ -88,5 +89,5 @@ def test_m3_flow_runs_a_short_demand_level() -> None:
     result = m3.run_level(config, 900.0)
     assert result["admitted"] >= 1
     assert result["collisions"] == 0
-    assert result["infeasible_separation"] is None
+    assert result["floor_intrusions"] == 0
     assert "| demand /h |" in m3.report(base, [result])

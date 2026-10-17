@@ -18,6 +18,7 @@ from loom.models.lane import Lane
 from loom.models.quantities import Time
 from loom.nodes.reference_motion.lane_dynamics import (
     SEMI_IMPLICIT_EULER,
+    Intrusion,
     LaneDynamics,
 )
 
@@ -27,10 +28,10 @@ def advance(
     obstacles: Sequence[Aircraft],
     delta_t: Time,
     scheme: str = SEMI_IMPLICIT_EULER,
-) -> None:
-    """Advance the reference particles belonging to a lane."""
+) -> list[Intrusion]:
+    """Advance the reference particles of a lane; return floor intrusions."""
 
-    LaneDynamics.advance(
+    return LaneDynamics.advance(
         lane=lane,
         obstacles=obstacles,
         dt=delta_t,

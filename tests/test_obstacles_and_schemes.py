@@ -1,4 +1,4 @@
-"""Derived obstacles (FR-S5), infeasible separation (FR-R5), update schemes."""
+"""Derived obstacles (FR-S5), the floor (FR-R5), update schemes."""
 
 import numpy as np
 import pytest

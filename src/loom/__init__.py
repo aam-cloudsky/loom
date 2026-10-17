@@ -33,7 +33,6 @@ from loom.models.separation import (
     speed_for_slot,
 )
 from loom.nodes.aircraft_motion.neighborhood import Neighborhood
-from loom.nodes.reference_motion.lane_dynamics import InfeasibleSeparation
 from loom.simulation.admission import (
     AdmissionRecord,
     OriginQueue,
@@ -52,6 +51,7 @@ from loom.simulation.scenario import (
 )
 from loom.simulation.simulation import (
     DispatchPolicy,
+    FloorIntrusion,
     Observer,
     Overlap,
     Simulation,
@@ -72,8 +72,8 @@ __all__ = [
     "ConfigError",
     "Corridor",
     "DispatchPolicy",
+    "FloorIntrusion",
     "Formation",
-    "InfeasibleSeparation",
     "InvariantViolation",
     "Lane",
     "LaneCapacity",

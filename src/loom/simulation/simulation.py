@@ -33,6 +33,7 @@ from loom.nodes.reference_motion import flow as reference_motion
 from loom.nodes.reference_motion.lane_dynamics import (
     REFERENCE_UPDATES,
     SEMI_IMPLICIT_EULER,
+    Intrusion,
 )
 from loom.simulation.invariants import check_invariants
 from loom.simulation.obstacles import formation_members, lane_obstacles
@@ -92,6 +93,25 @@ class Overlap:
     clearance: float
 
 
+@dataclass(frozen=True)
+class FloorIntrusion:
+    """Onset of a floor intrusion (detect only; decision of 2026-10-17).
+
+    The reference of ``aircraft`` is, or would have been, inside the lane's
+    floor slot(v_min) behind ``leader`` (an obstacle aircraft, or the aircraft
+    whose reference leads). Typically an obstacle appearing closer than the
+    floor. The reference stops at the floor or stays where it is; the run
+    continues. ``gap`` is the centre gap the unconstrained update would have
+    reached; ``floor`` is slot(v_min). One event per onset (not per step).
+    """
+
+    time: float
+    aircraft: str
+    leader: str
+    gap: float
+    floor: float
+
+
 @dataclass(eq=False)
 class Simulation:
     """Active entities and the clock of one simulation run.
@@ -108,6 +128,8 @@ class Simulation:
     physics_steps: int = 0
     decisions: int = 0
     overlaps: list[Overlap] = field(default_factory=list)
+    floor_intrusions: list[FloorIntrusion] = field(default_factory=list)
+    _intruding: set[tuple[str, str]] = field(default_factory=set, repr=False)
 
     def __post_init__(self) -> None:
         lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
@@ -137,6 +159,10 @@ class Simulation:
         lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
         # Membership changes only at decision boundaries: compute it once.
         members = {id(lane): formation_members(lane, self.missions) for lane in lanes}
+        owners = {
+            id(mission.reference): aircraft_id
+            for aircraft_id, mission in self.missions.items()
+        }
 
         for _ in range(self.config.substeps):
             active = self.registry.active()
@@ -147,16 +173,42 @@ class Simulation:
 
             # Sequential coupling: references see aircraft at t + h, and the
             # obstacles of each lane are derived from that state (FR-S5).
+            intrusions = []
             for lane in lanes:
                 obstacles = lane_obstacles(lane, active, members[id(lane)])
-                reference_motion.advance(
+                intrusions += reference_motion.advance(
                     lane, obstacles, dt, self.config.reference_update
                 )
 
             self.physics_steps += 1
+            self._record_intrusions(intrusions, owners)
 
             if on_physics_step is not None:
                 on_physics_step(self)
+
+    def _record_intrusions(
+        self, intrusions: list[Intrusion], owners: dict[int, str]
+    ) -> None:
+        """Record the onset of every floor intrusion (detect only)."""
+
+        current: dict[tuple[str, str], Intrusion] = {}
+        for intrusion in intrusions:
+            owner = owners.get(id(intrusion.particle), "?")
+            leader = intrusion.leader
+            leader_id = (
+                leader.id
+                if isinstance(leader, Aircraft)
+                else owners.get(id(leader), "?")
+            )
+            current[(owner, leader_id)] = intrusion
+        for pair in current.keys() - self._intruding:
+            intrusion = current[pair]
+            self.floor_intrusions.append(
+                FloorIntrusion(
+                    self.time, pair[0], pair[1], intrusion.gap, intrusion.floor
+                )
+            )
+        self._intruding = set(current)
 
     def _record_overlaps(self, active: list[Aircraft], time: float) -> None:
         """Record every pair of active aircraft whose bodies overlap.

@@ -22,6 +22,7 @@ aircraft arrive.
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -36,12 +37,24 @@ BALLISTIC = "ballistic"
 REFERENCE_UPDATES = (SEMI_IMPLICIT_EULER, BALLISTIC)
 
 
-class InfeasibleSeparation(RuntimeError):
-    """A reference particle reached or passed its effective leader (FR-R5).
+# Tolerance (m) for reporting a floor intrusion (round-off is not a breach).
+INTRUSION_TOLERANCE = 1e-6
 
-    Raised instead of silently continuing: the separation required by the
-    lane could not be preserved under the current update scheme.
+
+@dataclass(frozen=True, eq=False)
+class Intrusion:
+    """A reference that is, or would be, inside the floor behind its leader.
+
+    Reported by ``LaneDynamics.advance`` (detect only, decision of
+    2026-10-17): the reference is still stopped at the floor or frozen where
+    it is, and the simulation continues. ``gap`` is the centre-to-centre gap
+    the unconstrained update would have reached; ``floor`` is slot(v_min).
     """
+
+    particle: ReferenceParticle
+    leader: ReferenceParticle | Aircraft
+    gap: float
+    floor: float
 
 
 class LaneDynamics:
@@ -54,7 +67,7 @@ class LaneDynamics:
         obstacles: Sequence[Aircraft],
         dt: Time,
         scheme: str = SEMI_IMPLICIT_EULER,
-    ) -> None:
+    ) -> list[Intrusion]:
         """Advance the lane's formation by one simulation time step.
 
         ``obstacles`` are aircraft occupying the lane without belonging to
@@ -62,12 +75,13 @@ class LaneDynamics:
         is read, never modified. ``scheme`` selects the longitudinal update:
         ``semi_implicit_euler`` (default, historical) or ``ballistic`` (with
         the stopping rule of Treiber and Kanagaraj 2015, as in MovSim).
+        Returns the floor intrusions of this step (detect only).
         """
 
         if scheme not in REFERENCE_UPDATES:
             raise ValueError(f"Unknown reference update {scheme!r}")
 
-        states = cls._next_particle_states(
+        states, intrusions = cls._next_particle_states(
             lane=lane,
             obstacles=obstacles,
             dt=dt,
@@ -83,6 +97,8 @@ class LaneDynamics:
             lane=lane,
         )
 
+        return intrusions
+
     @classmethod
     def _next_particle_states(
         cls,
@@ -90,10 +106,11 @@ class LaneDynamics:
         obstacles: Sequence[Aircraft],
         dt: Time,
         scheme: str = SEMI_IMPLICIT_EULER,
-    ) -> list[tuple[Position, Velocity]]:
+    ) -> tuple[list[tuple[Position, Velocity]], list[Intrusion]]:
         """Compute the next state of each in-transit reference particle."""
 
         states: list[tuple[Position, Velocity]] = []
+        intrusions: list[Intrusion] = []
 
         for particle in lane.formation.in_transit:
             position = cls._longitudinal_position(
@@ -136,6 +153,7 @@ class LaneDynamics:
                     speed=speed,
                     acceleration=acceleration,
                     dt=dt,
+                    scheme=scheme,
                 )
 
             integrate = (
@@ -153,10 +171,21 @@ class LaneDynamics:
             )
 
             if leader is not None:
-                leader_position = cls._longitudinal_position(
-                    particle=leader,
-                    lane=lane,
-                )
+                floor_position = cls._floor_position(particle, lane, leader)
+                reached = float(np.dot(next_position - lane.origin, lane.direction))
+                if reached - floor_position > INTRUSION_TOLERANCE:
+                    leader_position = cls._longitudinal_position(
+                        particle=leader,
+                        lane=lane,
+                    )
+                    intrusions.append(
+                        Intrusion(
+                            particle=particle,
+                            leader=leader,
+                            gap=leader_position - reached,
+                            floor=leader_position - floor_position,
+                        )
+                    )
                 next_position, next_velocity = cls._respect_floor(
                     particle=particle,
                     lane=lane,
@@ -165,19 +194,12 @@ class LaneDynamics:
                     next_position=next_position,
                     next_velocity=next_velocity,
                 )
-                reached = float(np.dot(next_position - lane.origin, lane.direction))
-                if reached >= leader_position:
-                    raise InfeasibleSeparation(
-                        "Infeasible separation: a reference particle reached or "
-                        f"passed its effective leader (from {position:.6f} m to "
-                        f"{reached:.6f} m, leader at {leader_position:.6f} m)"
-                    )
 
             states.append(
                 (next_position, next_velocity)
             )
 
-        return states
+        return states, intrusions
 
     @classmethod
     def _floor_position(
@@ -207,6 +229,7 @@ class LaneDynamics:
         speed: float,
         acceleration: float,
         dt: Time,
+        scheme: str = SEMI_IMPLICIT_EULER,
     ) -> float:
         """Cap the speed so that braking at b_max still stops at the floor.
 
@@ -222,11 +245,19 @@ class LaneDynamics:
         room = max(0.0, cls._floor_position(particle, lane, leader) - position)
         leader_speed = max(0.0, cls._longitudinal_speed(particle=leader, lane=lane))
         b = particle.b_max
-        # Discrete envelope: after a step of v' h, braking at b in steps of h
-        # covers v'^2 / 2b + v' h / 2, so v'^2 / 2b + 3 h v' / 2 <= room.
-        stop_speed = leader_speed + b * float(
-            -1.5 * dt + np.sqrt(2.25 * dt * dt + 2.0 * room / b)
-        )
+        # Discrete envelope. Braking at b in steps of h from v' covers
+        # v'^2 / 2b + v' h / 2. Semi-implicit Euler first advances v' h, so
+        # v'^2 / 2b + 3 h v' / 2 <= room; the ballistic step advances
+        # (v + v') h / 2, so v'^2 / 2b + h v' <= room - v h / 2.
+        if scheme == SEMI_IMPLICIT_EULER:
+            stop_speed = leader_speed + b * float(
+                -1.5 * dt + np.sqrt(2.25 * dt * dt + 2.0 * room / b)
+            )
+        else:
+            usable = max(0.0, room - 0.5 * speed * dt)
+            stop_speed = leader_speed + b * float(
+                -dt + np.sqrt(dt * dt + 2.0 * usable / b)
+            )
         limited = min(acceleration, (stop_speed - speed) / dt)
         return float(max(limited, -particle.b_max))
 
@@ -464,13 +495,9 @@ class LaneDynamics:
                 lane=lane,
             )
 
+            # g > 0: an object level with or behind a reference is never its
+            # leader (_find_leader), so the interaction term is finite.
             gap = leader_position - position
-
-            if gap <= 0.0:
-                raise InfeasibleSeparation(
-                    "Invalid lane state: a reference particle "
-                    "reached or passed its effective leader"
-                )
 
             leader_speed = cls._longitudinal_speed(
                 particle=leader,

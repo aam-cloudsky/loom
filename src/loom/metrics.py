@@ -142,6 +142,7 @@ class TrafficRecorder:
                 else 0.0
             ),
             "max_occupancy": max(self.occupancy_samples, default=0),
+            "floor_intrusions": len(sim.floor_intrusions),
         }
 
 

@@ -5,16 +5,22 @@ import math
 import numpy as np
 import pytest
 
-from helpers import A_MAX, aircraft, corridor, vec
+from helpers import A_MAX, aircraft, corridor, simulation, vec
 from loom import (
+    Acceleration,
+    Aircraft,
     AircraftProfile,
+    Neighborhood,
     Position,
     ReferenceParticle,
     Time,
     Velocity,
+    activate,
     lane_capacity,
+    run,
     slot,
     speed_for_slot,
+    start_mission,
 )
 from loom.nodes.reference_motion import flow as reference_motion
 
@@ -129,3 +135,34 @@ def test_the_reference_resumes_when_the_obstacle_leaves() -> None:
     for _ in range(240):
         reference_motion.advance(lane, [], DT)  # the obstacle has left
     assert reference.velocity[0] > 1.0
+
+
+class HoverPilot:
+    """Non-compliant pilot holding still."""
+
+    def __call__(
+        self,
+        aircraft: Aircraft,
+        reference: ReferenceParticle | None,
+        neighborhood: Neighborhood,
+    ) -> Acceleration:
+        return Acceleration(np.zeros(3))
+
+
+def test_an_obstacle_appearing_inside_the_floor_is_recorded_once() -> None:
+    sim = simulation()
+    plane = aircraft("a")
+    mission = start_mission(sim.registry, sim.missions, plane, sim.corridors[0], 100.0)
+    run(sim, 2.0)
+    assert sim.floor_intrusions == []
+    x = float(mission.reference.position[0])
+    intruder = aircraft("intruder", pilot=HoverPilot())
+    activate(sim.registry, intruder, Position(vec(x + 6.0)), Velocity(vec(0.0)))
+    run(sim, 2.0)
+    assert len(sim.floor_intrusions) == 1  # onset only, not every step
+    event = sim.floor_intrusions[0]
+    assert (event.aircraft, event.leader) == ("a", "intruder")
+    assert event.floor == pytest.approx(FLOOR)
+    assert event.gap < event.floor
+    assert float(mission.reference.position[0]) == pytest.approx(x, abs=0.2)
+    assert float(mission.reference.velocity[0]) == 0.0
