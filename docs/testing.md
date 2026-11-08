@@ -7,14 +7,16 @@
 | Category | What it checks | Where | Gates the suite? |
 |---|---|---|---|
 | **Unit** | Contracts, equations, invariants and known cases, each against an independent oracle where one exists | `tests/test_*.py` (unmarked) | yes |
-| **Regression** | Recorded outcomes do not change unintentionally: the pre-registered pass/fail outcomes of X1, X2 (both cases) and X3 (both schemes, both cases) | `@pytest.mark.regression` in `tests/test_examples.py` | yes; an intentional change updates the snapshot and records why in `decisions.md` |
-| **Golden master (manual)** | Bit-identity of trajectories (G6) | scripts and `.npz` files kept outside the repository, in `references/` | no: run by hand before each model commit; not part of the suite |
+| **Regression** | Recorded outcomes do not change unintentionally: the pre-registered pass/fail outcomes of X1, X2 (both cases) and X3 (both schemes, both cases); the recorded safety counts of a short M3 level (`test_m3_flow_short_demand_level_outcomes`) | `@pytest.mark.regression` in `tests/test_examples.py` | yes; an intentional change updates the snapshot and records why in `decisions.md` |
+| **Golden master** | Bit-identity of trajectories (G6): positions and velocities of every active aircraft and every reference, sampled once per decision boundary, plus the floor intrusion and overlap events. Scenarios: X1, X2 (both cases), X3 (both schemes), and M3 under saturated demand for 120 s | `tests/golden/<platform tag>/` (`.npz` files and `manifest.json`), checked by `tests/test_golden.py` (`@pytest.mark.slow`, `@pytest.mark.regression`), recorded with `tools/record_golden.py` | yes, on a platform with recorded goldens; skipped with a message elsewhere. An intentional change re-records them with `uv run python tools/record_golden.py` and records why in `decisions.md` |
 | **Acceptance** | Functional requirements that hold by construction on a scenario (FR-S1 occupancy cap, observers do not mutate state) | `tests/test_acceptance.py`, `@pytest.mark.acceptance` | yes |
 | **Experiment** | Scientific results, including violations and infeasible situations | `examples/*/run.py`, reports in `examples/*/output/` and `references/` | **no**: criteria are fixed before running, then evaluated and reported |
 
 Select one category with `pytest -m acceptance` or `pytest -m regression`.
 
-**Limit of the snapshots:** they pin pass/fail outcomes, not values. A measured value can drift while staying on the same side of its threshold. Value drift is caught by the golden master (trajectories) and by reading the experiment reports.
+**Platform of the golden masters:** bit identity holds only on the same platform. The tag is `<sys.platform>-<machine>-py<major>.<minor>-numpy<version>`, for example `linux-x86_64-py3.13-numpy2.5.3`. The manifest keeps, for each scenario, the Loom commit and date of its recording, whether the model or the examples had uncommitted changes, its sample count and event counts, and the SHA-256 of its file. Skip the slow tests with `pytest -m "not slow"`.
+
+**Limit of the snapshots:** they pin pass/fail outcomes, not values. A measured value can drift while staying on the same side of its threshold. The golden master catches that drift in the trajectories of its scenarios, but only on a platform with recorded goldens. Elsewhere it is skipped, and value drift is caught only by reading the experiment reports. Quantities outside the samples, such as accelerations and states between decision boundaries, are not pinned either.
 
 ## Examples
 

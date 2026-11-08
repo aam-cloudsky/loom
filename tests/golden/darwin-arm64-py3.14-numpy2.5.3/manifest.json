@@ -1,0 +1,70 @@
+{
+  "tag": "darwin-arm64-py3.14-numpy2.5.3",
+  "last_recording": {
+    "loom_sha": "60a490fcb4cb30aab0a0d78368b05ca50856bb54",
+    "uncommitted_changes": false,
+    "recorded": "2026-11-08T18:19:36+00:00"
+  },
+  "scenarios": {
+    "m3_saturated": {
+      "file": "m3_saturated.npz",
+      "samples": 1800,
+      "floor_intrusions": 0,
+      "overlaps": 0,
+      "sha256": "c9fad934f7224728645c89d1b97b27c3d088c66227df04ef70316988131a3a70",
+      "loom_sha": "60a490fcb4cb30aab0a0d78368b05ca50856bb54",
+      "uncommitted_changes": false,
+      "recorded": "2026-11-08T18:19:36+00:00"
+    },
+    "x1": {
+      "file": "x1.npz",
+      "samples": 4654,
+      "floor_intrusions": 0,
+      "overlaps": 0,
+      "sha256": "967a6873da6930c5684d1cce625fd19f0631ccfe8743d3e63d21e6058ac82468",
+      "loom_sha": "60a490fcb4cb30aab0a0d78368b05ca50856bb54",
+      "uncommitted_changes": false,
+      "recorded": "2026-11-08T18:19:36+00:00"
+    },
+    "x2_desired_gap": {
+      "file": "x2_desired_gap.npz",
+      "samples": 4338,
+      "floor_intrusions": 0,
+      "overlaps": 0,
+      "sha256": "90365b36e612c5a147cf6b6dfceada4b3e86f617319794fa4030b850a92d326f",
+      "loom_sha": "60a490fcb4cb30aab0a0d78368b05ca50856bb54",
+      "uncommitted_changes": false,
+      "recorded": "2026-11-08T18:19:36+00:00"
+    },
+    "x2_sequential": {
+      "file": "x2_sequential.npz",
+      "samples": 4818,
+      "floor_intrusions": 0,
+      "overlaps": 0,
+      "sha256": "90d94bf3c4986637ca83105d4d438d89d9e006013b52a8c2da26d36d97aec6b7",
+      "loom_sha": "60a490fcb4cb30aab0a0d78368b05ca50856bb54",
+      "uncommitted_changes": false,
+      "recorded": "2026-11-08T18:19:36+00:00"
+    },
+    "x3_ballistic": {
+      "file": "x3_ballistic.npz",
+      "samples": 2250,
+      "floor_intrusions": 0,
+      "overlaps": 0,
+      "sha256": "30cd8369a2ec94cdb2b055a794bfd3a21e5c6ef52dbe15fb44d87b83999a58f7",
+      "loom_sha": "60a490fcb4cb30aab0a0d78368b05ca50856bb54",
+      "uncommitted_changes": false,
+      "recorded": "2026-11-08T18:19:36+00:00"
+    },
+    "x3_semi_implicit_euler": {
+      "file": "x3_semi_implicit_euler.npz",
+      "samples": 2250,
+      "floor_intrusions": 0,
+      "overlaps": 0,
+      "sha256": "d3c8ce1f436cbc3c07d391375a09e19951567d405947fb20eff9dcf72db8ea54",
+      "loom_sha": "60a490fcb4cb30aab0a0d78368b05ca50856bb54",
+      "uncommitted_changes": false,
+      "recorded": "2026-11-08T18:19:36+00:00"
+    }
+  }
+}

@@ -1,7 +1,5 @@
 """Shared builders for Loom tests."""
 
-import math
-
 import numpy as np
 
 from loom import (
@@ -19,7 +17,9 @@ from loom import (
     Velocity,
 )
 
-A_MAX = 9.80665 * math.tan(math.radians(30.0))
+# g tan(30 deg), written as the literal of the YAML configs: math.tan differs by
+# one ulp between platforms (glibc vs macOS libm), and YAML and code must agree.
+A_MAX = 5.6618720173484425
 
 
 def vec(x: float, y: float = 0.0, z: float = 0.0) -> np.ndarray:

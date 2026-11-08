@@ -13,6 +13,7 @@ import os
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -102,6 +103,7 @@ def test_viewer_runs_headless() -> None:
     assert app.sim.decisions > 0
 
 
+@pytest.mark.slow
 @pytest.mark.regression
 def test_x2_and_x3_run_and_report_their_criteria() -> None:
     import loom
@@ -126,7 +128,7 @@ def test_x2_and_x3_run_and_report_their_criteria() -> None:
     assert leaves["reported"]["obstacle_left_at_s"] is not None
 
 
-def test_m3_flow_runs_a_short_demand_level() -> None:
+def m3_short_level() -> tuple[dict[str, float], dict[str, Any], str]:
     import loom
 
     m3 = load(EXAMPLES / "m3_flow" / "run.py", "m3_run")
@@ -134,9 +136,25 @@ def test_m3_flow_runs_a_short_demand_level() -> None:
     config.sections["experiment"]["duration"] = 20.0
     config.sections["experiment"]["warmup"] = 0.0
     base = m3.baselines(config)
-    assert base["design_flow_per_hour"] > 0.0
     result = m3.run_level(config, 900.0)
+    return base, result, m3.report(base, [result])
+
+
+def test_m3_flow_runs_a_short_demand_level() -> None:
+    base, result, report = m3_short_level()
+    assert base["design_flow_per_hour"] > 0.0
     assert result["admitted"] >= 1
-    assert result["collisions"] == 0
-    assert result["floor_intrusions"] == 0
-    assert "| demand /h |" in m3.report(base, [result])
+    assert "| demand /h |" in report
+
+
+# Regression snapshot: recorded outcomes of the short M3 level at commit
+# 60a490f (experiment outcomes, not requirements: they may change for a
+# documented reason).
+M3_SHORT_LEVEL_OUTCOMES = {"collisions": 0, "floor_intrusions": 0}
+
+
+@pytest.mark.regression
+def test_m3_flow_short_demand_level_outcomes() -> None:
+    _, result, _ = m3_short_level()
+    recorded = {key: result[key] for key in M3_SHORT_LEVEL_OUTCOMES}
+    assert recorded == M3_SHORT_LEVEL_OUTCOMES
