@@ -1,0 +1,280 @@
+# Loom: decision history
+
+**Status:** current. This file is the history of the decisions that shape Loom: what was decided, why, at what cost, what was rejected, and what replaced what. Read it top to bottom to see where the project is heading. New decisions are appended; superseded ones stay, marked.
+
+**Convention** (Davi, 2026-10-17). Every decision records:
+- its **positive motivation** (why do it);
+- its **negative motivation** (what speaks against it);
+- its **trade-offs**;
+- the **rejected options**, with reasons;
+- **positive and negative examples** (what satisfies the decision and what violates it).
+
+Full discussions are kept outside the repository, in `references/raw/discussions/` (named below).
+
+## 1. Direction
+
+1. **Engine, not framework.** Reed was removed from the simulation loop. Loom became a domain and world engine that experiments and SkyWeaver import (session 2026-10-16, entries 16 and 20).
+2. **Core behavior, verified.** A compliant aircraft follows a reference particle that drives a lane formation (IDM). Aircraft without a mission act as obstacles. X1–X3 pass their pre-registered criteria.
+3. **One separation model.** One slot (bodies, reaction, braking, a floor at v_min). The reserve R applies to the aircraft count. The operating speed is derived. Admission works by occupancy and space.
+4. **Now: explicit, verifiable guarantees.** Every claim states its conditions. Verification is separated from validation. Unsafe situations are *represented and measured*, not hidden (the third review: "a simulator that represents correctly when and why they happen").
+5. **Next** (`README.md` roadmap): capacity as a function of R and v_min (step 3); non-compliance measured on trajectories (step 4); comparison with a BlueSky-based simulator (step 2); two opposite lanes and propagation (step 5).
+
+## 2. History (oldest first)
+
+| ID | Date | Decision | Status | Record |
+|---|---|---|---|---|
+| E16 | 2026-10-16 | Remove Reed from the simulation loop; Loom is the domain and world engine | active | session 2026-10-16, entry 16 |
+| E7, E10 | 2026-10-16 | The aircraft list is independent of lanes; the Mission is the only link between an aircraft and its reference | active | entries 7, 10 |
+| E12 | 2026-10-16 | Arrival: longitudinal progress s ≥ L (a modelling hypothesis) | active | entry 12 |
+| E15 | 2026-10-16 | The held command lives on the aircraft | active | entry 15 |
+| E21 (D1) | 2026-10-16 | A reference carries constant kinematic parameters copied at `start_mission` | active | entry 21 |
+| E23 | 2026-10-16 | Configuration in YAML; Loom reads only the `world` section | active | entry 23 |
+| P1 | 2026-10-17 | Entry at v_min; critically damped attraction (ideal loop) with tracking length L | active; wording revised by B1 | `2026-10-17_pilot_tracking_length/` |
+| S1 | 2026-10-17 | Keep the jolt limit | active; value made explicit by B5 | `2026-10-17_separation_and_capacity_model/decision_record.md` |
+| S2 | 2026-10-17 | L = aircraft radius | active | same |
+| S3 | 2026-10-17 | An aircraft arriving before its reference is a success | active | same |
+| S4, S5 | 2026-10-17 | A reference brakes and waits behind an obstacle; the repulsion is not strengthened | active | same |
+| S6, S7 | 2026-10-17 | One slot, centre to centre, with bodies and a floor at v_min; the IDM standstill term s0 = slot(v_min) | active | same |
+| S8 | 2026-10-17 | The reserve R applies to the aircraft count, not to the gap | active; enforced by A1 | same |
+| S9 | 2026-10-17 | The operating speed is derived from capacity and reserve | active | same |
+| S10 | 2026-10-17 | Admission time headway s/v_op | **superseded by F5** | same |
+| S11 | 2026-10-17 | `InfeasibleSeparation` raised for a reference collision | **superseded by F3** | same |
+| S13 | 2026-10-17 | Homogeneous fleet (one aircraft profile) | active (explicit limitation) | same |
+| S14 | 2026-10-17 | Stop at the floor, braking at most at b_max; backstop freeze | active; conditions stated by B2 | same |
+| F1 | 2026-10-17 | Accept the measured saturation as the model's answer (73 %; 66 % after F5) | active | same, §8 |
+| F2 | 2026-10-17 | Compliant neighbours repel each other at nominal spacing (S-02): keep | active; jam consequence measured in A0 | same, §8 |
+| F3 | 2026-10-17 | Floor intrusions are detect-only events | active; definition replaced by A2 | same, §8 |
+| F4 | 2026-10-17 | Profile before optimizing | active | same, §8 |
+| F5 | 2026-10-17 | Admission by space, not time | active; completed by A1 | same, §9 |
+| F6 | 2026-10-17 | Leader order maintained by events (the SUMO pattern) | active | same, §9 |
+| M1 | 2026-10-17 | Loss of separation over consecutive missions of a corridor | **superseded by A3** | `metrics.py` before `8e71177` |
+| A1 | 2026-10-17 | Admission caps occupancy at N_av | active | §3 below |
+| A2 | 2026-10-17 | Geometric floor-intrusion detection | active | §3 |
+| A3 | 2026-10-17 | Formation and airspace losses of separation | active | §3 |
+| A4 | 2026-10-17 | Four test categories; experiments never gate | active | §3, `testing.md` |
+| B1 | 2026-10-17 | L is a gain scale, not a bound | active | §3 |
+| B2 | 2026-10-17 | The floor's guarantee with its conditions | active | §3 |
+| B5 | 2026-10-17 | j_max = 20 m/s³ is an experimental hypothesis | active | §3 |
+| C1 | 2026-10-17 | Version `uv.lock` | active | §3 |
+| D-10 | 2026-10-17 | A reference held at the destination is not a leader | active | §3 |
+| D-11 | 2026-10-17 | Keep sequential coupling | active | §3 |
+| D-12 | 2026-10-17 | Split and merge move the same reference (design choice, not derivation) | proposed for roadmap step 5 | §3 |
+| D-13 | 2026-10-17 | The one-writer rule stays a convention, now tested | active | §3 |
+| D-14 | 2026-10-17 | Keep this decision history, in this format | active | §3 |
+| D-15 | 2026-10-17 | Default c_min = floor clearance less one tracking length; losses also reported as onset events | active | §3 |
+| D-16 | 2026-11-09 | Domain invariants: min_speed > 0, b_max ≤ a_max, c_min ≥ 0 | active | §4 |
+
+## 3. Decisions of the third review round (2026-10-17)
+
+Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, the review, and the message map of the round). Commits: `fb2e34d`, `7d043a4`, `8e71177`, `9ae18e9`, and the documentation commit that adds this file.
+
+### A1. Admission caps occupancy at N_av
+- **Decision.** An aircraft enters only if the lane holds fewer than N_av missions **and** the entry is clear by s = L/N_av.
+- **For (+).**
+  - S8 defines the reserve as capacity "intentionally kept unavailable", counted in aircraft.
+  - S10 records Davi's purpose: "admission controls how many aircraft are inside".
+  - Measured: without the cap, a blocked lane reached 41 missions with N_av = 34 (A0).
+- **Against (−).**
+  - One more rule at the entry.
+  - It may hold aircraft at the origin while the entry looks free.
+- **Trade-offs.**
+  - The reserve holds under congestion; queues grow sooner in a jam.
+  - It is an occupancy constraint, not a separation guarantee.
+- **Rejected.**
+  - R as a design parameter only: contradicts S8 and S10.
+  - Counting non-mission aircraft in the occupancy: admission cannot control them, so an intruder could close the lane.
+  - Replacing the space rule with the count: they protect different things.
+- **Examples.**
+  - (+) The blocked lane holds at most 34 (`test_fr_s1_a_blocked_lane_never_holds_more_than_n_av`).
+  - (−) A lane with N_av missions admits nobody even with a clear entry.
+
+### A2. Geometric floor-intrusion detection
+- **Decision.** An intrusion is any object k with −(r_i + r_k) < g < slot(v_min) relative to the reference. Leader selection stays strictly ahead.
+- **For (+).**
+  - Detecting an unsafe state and choosing whom to follow are different responsibilities (third review).
+  - Before this change, a level obstacle went unrecorded.
+- **Against (−).**
+  - Detection now has its own scan over the lane obstacles: a bisect window per reference, O(N·k) with k obstacles in the window (sorted positions and the largest radius are computed once per step).
+- **Trade-offs.**
+  - The IDM keeps its g > 0 domain.
+  - A level or trailing obstacle is recorded but does not freeze the reference, so the reference moves on.
+- **Rejected.**
+  - Making level obstacles leaders: the IDM is singular at g = 0.
+  - 0 ≤ g only: misses trailing bodies that still overlap (third review).
+  - |g| < slot for objects behind: the floor is an obligation towards objects ahead; behind, only the bodies matter.
+- **Examples.**
+  - (+) g = 0 and g = −4.15 m are recorded.
+  - (−) g = −4.17 m and g = 11.38 m are not (`test_intrusion_is_geometric_not_tied_to_the_leader`).
+
+### A3. Formation and airspace losses of separation
+- **Decision.**
+  - *Formation* loss (operational): consecutive members of one formation closer than the follower's slot(v).
+  - *Airspace* loss (physical): any two active aircraft with c_ij < c_min.
+  - The default c_min is set by D-15 (5.13 m for the default aircraft). A policy value can replace it.
+- **For (+).**
+  - Non-cooperative aircraft and different formations (future opposite lanes) are covered.
+  - Collision ⊂ airspace loss, and the formation loss is a separate, operational measure.
+- **Against (−).**
+  - The default c_min is a model choice, not a regulatory standard.
+  - O(N²) per sample (already paid by the minimum clearance).
+- **Trade-offs.**
+  - The default is consistent with the floor every formation accepts; a regulatory "well clear" value can be passed instead.
+- **Rejected.**
+  - "At least one aircraft without a mission": misses two cooperative formations (third review).
+  - The speed-dependent slot for arbitrary pairs: a non-cooperative aircraft has no follower or leader role.
+  - Extending the old metric: mixes two meanings.
+- **Examples.**
+  - (+) A cooperative aircraft 5.1 m from a hovering one is counted.
+  - (+) Two cooperative aircraft 1 m apart in different formations are counted.
+  - (−) The old metric gave zero in both cases.
+
+### A4. Four test categories; experiments never gate
+- **Decision.** Unit, regression, acceptance and experiment (`testing.md`). X1–X3 outcomes become regression snapshots, not "must pass".
+- **For (+).**
+  - Separates verification from validation.
+  - A physically infeasible scenario is a result, not a bug.
+  - Unintended outcome changes are still caught.
+- **Against (−).**
+  - A snapshot that is all `True` looks like "must pass". The difference is procedural: an intentional change updates it and records why here.
+- **Trade-offs.**
+  - Development is not blocked by scientific outcomes, so reviewers must read the experiment reports.
+- **Rejected.**
+  - "Every criterion passes" as acceptance (the plan's first version): it would forbid the model from showing infeasibility.
+  - Keeping the old format-only checks: a regression gap (second review, point 6).
+- **Examples.**
+  - (+) The FR-S1 acceptance test.
+  - (−) Asserting the X3 clearance as an acceptance requirement.
+
+### B1. L is a gain scale, not a bound
+- **Decision.** The documentation states that the ideal loop is critically damped and lags by L, and that ‖p − p_r‖ ≤ L does not hold in general.
+- **For (+).**
+  - Correct mathematics.
+  - Measured counterexample: a jammed lead aircraft 6.03 m (2.9 L) ahead of its reference.
+- **Against (−).** Loses a simple (but false) safety statement.
+- **Trade-offs.** Safety now rests explicitly on feasible references **and** on small summed repulsion.
+- **Rejected.**
+  - Changing the pilot in this round: the review advised against it.
+  - Keeping the wording: it would claim a guarantee that does not hold.
+- **Examples.**
+  - (+) "X1 keeps e_p within its tolerances."
+  - (−) "L bounds how far avoidance can push an aircraft."
+
+### B2. The floor's guarantee with its conditions
+- **Decision.** "Never violated" is replaced with three statements:
+  - a reference never moves *deeper* into the floor;
+  - braking at b_max keeps it out when braking can;
+  - an object appearing inside the floor puts it there, and it is held at rest (a corrective intervention on a virtual object).
+- **For (+).** Every "never" now states its condition (third review).
+- **Against (−).** Longer text.
+- **Trade-offs.** None in behaviour; the code is unchanged.
+- **Rejected.** Removing the freeze: it is the recovery when braking cannot help.
+- **Examples.**
+  - (+) X3 stops at 11.368 m.
+  - (−) An obstacle activated 6 m ahead: recorded, and the reference is frozen inside the floor.
+
+### B5. j_max = 20 m/s³ is an experimental hypothesis
+- **Decision.**
+  - The physical justification (attitude response, S1) is kept separate from the numeric value.
+  - τ = a_max/j_max ≈ 0.28 s is stated, and the value is labelled a hypothesis.
+- **For (+).** A source on multirotor response times can support the *form* of the limit, not this number (third review).
+- **Against (−).** A result that depends on j_max is weaker until a sensitivity study is done.
+- **Trade-offs.** Honest scope instead of a borrowed citation.
+- **Rejected.** Citing a response time as if it fixed 20 m/s³.
+- **Examples.**
+  - (+) "With j_max = 20 m/s³ (τ ≈ 0.28 s)…"
+  - (−) A safety result presented as independent of j_max while the limit binds in 6–10 % of steps.
+
+### C1. Version `uv.lock`
+- **Decision.** Remove `uv.lock` from `.gitignore` and commit it.
+- **For (+).** Experimental results must be reproducible with the dependency versions that produced them.
+- **Against (−).** The lock changes when dependencies are updated, which creates diffs to review.
+- **Trade-offs.** Reproducibility over a quieter history.
+- **Rejected.** Keeping it ignored.
+- **Note.** The third review asked whether the private Reed dependency is still needed. It is not present: `pyproject.toml` and `uv.lock` have no Reed entry, so nothing was removed.
+
+### D-10. A reference held at the destination is not a leader
+- **For (+).**
+  - The lane ends at the destination.
+  - S3 completes the mission when the aircraft crosses L.
+  - F6 keeps held references out of the order.
+- **Against (−).** Aircraft near the exit are protected only by the aircraft metrics and the repulsion. A3 measures this.
+- **Rejected.** Leading from the destination: it would stop followers for references already outside the lane model.
+
+### D-11. Keep sequential coupling
+- **For (+).** No defect has been traced to it, all gates pass, and AD-7 says measure first.
+- **Against (−).** It is first order in h.
+- **Rejected.** Switching to simultaneous (Jacobi) now: it would change results without a reason.
+
+### D-12. Split and merge move the same reference (design choice)
+- **For (+).**
+  - Keeps the reference's state and identity.
+  - Invariant 3 holds.
+  - `Formation.insert` already places a reference in order.
+- **Against (−).** It is *not* implied by the mission's identity: a mission could keep its identity with a new reference (third review). The earlier wording "derived" was corrected.
+- **Status.** Proposed for roadmap step 5; not implemented.
+
+### D-13. The one-writer rule stays a convention, now tested
+- **For (+).** The rule costs nothing at run time; `test_q10_observers_do_not_change_the_state` detects a mutating observer.
+- **Against (−).** A mutation outside the tested path is not caught.
+- **Rejected.** Read-only views or copies: they cost performance (NFR-1).
+
+### D-14. Keep this decision history
+- **For (+).**
+  - Shows where the project is heading.
+  - Every decision is findable with its reasons and examples.
+- **Against (−).** Must be maintained with every decision.
+- **Trade-offs.** A few lines per decision, in exchange for not re-deciding settled questions.
+- **Examples.**
+  - (+) An entry with for, against, trade-offs, rejected options and examples.
+  - (−) A commit message as the only record of a decision.
+
+### D-15. Default c_min and loss events (after the independent review)
+- **Decision.**
+  - Default c_min = v_min·t_react + v_min²/(2b) − r, 5.13 m for the default aircraft.
+  - Both loss metrics are also reported as *onset events* (a pair entering the breach), next to the pair-sample counts.
+- **For (+).**
+  - The independent review showed that the first default, the floor clearance (7.21 m), is exactly where references stop in a jam. Aircraft tracking jitter of a few centimetres then counted thousands of "losses": 3019 pair-samples in a 90 s jammed lane.
+  - With D-15, the same run counts 925 pair-samples but **1 event**, the lead aircraft pushed towards the obstacle, which is the real physical case (1.44 m clearance).
+  - Events do not scale with the decision rate.
+- **Against (−).**
+  - The tolerance uses the tracking length L = r, which B1 says is a scale, not a bound. So the threshold is a modelling convention, not a derived limit.
+  - The formation metric still counts jitter at the floor in jams (106 onsets in that run).
+- **Trade-offs.**
+  - The airspace metric becomes interpretable (one event per real approach), at the cost of a convention tied to L.
+  - A policy value overrides it.
+- **Rejected.**
+  - Keeping the floor clearance: the count would be dominated by tracking noise.
+  - c_min = r alone (an NMAC-like threshold): it measures near-collision, not loss of separation.
+  - Adding the same tolerance to the formation metric: it changes an established operational definition (S10). It is left for a later decision, and the jitter is documented instead.
+- **Examples.**
+  - (+) A cooperative aircraft 5.1 m from a hovering one is one event however long it stays.
+  - (−) Counting 3019 losses for one jam.
+
+## 4. Domain invariants (2026-11-09)
+
+### D-16. Domain invariants: min_speed > 0, b_max ≤ a_max, c_min ≥ 0
+- **Decision.**
+  - **I1. min_speed > 0.** `Lane` raises `ValueError` and the configuration raises `ConfigError` at `...lanes[i].min_speed` when min_speed ≤ 0. min_speed = 0 is forbidden.
+  - **I2. b_max ≤ a_max.** `Aircraft` raises `ValueError` and the configuration raises `ConfigError` at `aircraft.b_max` when b_max > a_max. b_max is the planning deceleration (v_ref, IDM, slot, d_safe); the actuator limits the aircraft by a_max in every direction. b_max = a_max is the default parameter value of the configurations, not a rule of any equation.
+  - **I3. c_min ≥ 0.** `TrafficRecorder` rejects a configured negative `separation_minimum`. A derived D-15 value below 0 is clamped to 0, and `separation_minimum_clamped` records it in the summary.
+- **For (+).**
+  - I1: min_speed divides the IDM ratio v/v_ref at x = 0 and sets the admission spacing. A hand-built lane with min_speed = 0 and a mission started at progress 0 with positive speed reached `ZeroDivisionError` in the IDM at the first decision interval; it now fails where the lane is built.
+  - I2: a multirotor accelerates and brakes by tilting, so one limit, a_max, bounds it in every direction. With b_max ≤ a_max the plan never assumes a braking the aircraft cannot deliver.
+  - I3: a negative minimum would count overlapping bodies as separated. With c_min ≥ 0 every collision is an airspace loss, as A3 states.
+  - No trajectory changes: the golden masters stay bit-identical.
+- **Against (−).**
+  - I1 removes lanes whose minimum speed is 0. A mission can still start at rest explicitly (speed 0 at `start_mission`).
+  - I3 adds a summary key and a flag that readers must know about.
+- **Trade-offs.**
+  - Three checks at construction and at load, in exchange for errors that name the field instead of failures deep in the simulation.
+  - The D-15 tracking-length discount stays a convention of the metric, not a bound on pilot error; the clamp only keeps it from going below 0.
+- **Rejected.**
+  - Supporting min_speed = 0: every use of v_min (IDM ratio, slot floor, admission spacing, entry speed) would need a special case, and the corridor model enters at v_min.
+  - A separate braking limit in the actuator, or allowing b_max > a_max: the actuator would brake harder than the attitude response allows, or the plan would assume a braking the aircraft cannot deliver.
+  - Changing the D-15 formula: it would change a decided metric for a case (a large radius against a small floor clearance) that the clamp already covers.
+- **Examples.**
+  - (+) The default lane (v_min = 5 m/s) and aircraft (b_max = a_max = 5.66 m/s²) load unchanged; c_min = 5.13 m, not clamped.
+  - (+) An aircraft with b_max = 3 m/s² and a_max = 4.25 m/s² is accepted.
+  - (−) `min_speed: 0` in a YAML file fails at load with `ConfigError` naming `lanes[0].min_speed`.
+  - (−) b_max = 6.5 m/s² with a_max = 4.25 m/s² fails at load with `ConfigError` naming `aircraft.b_max` and both values.
+  - (+) Two hovering aircraft of radius 10 m: the D-15 value is about −2.79 m, so c_min = 0 with the flag set, and a 1 m body overlap counts as a collision and an airspace loss.

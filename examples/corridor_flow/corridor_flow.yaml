@@ -1,0 +1,33 @@
+# Corridor flow: compliant aircraft dispatched one after another.
+#
+# `world` is read by Loom (loom.config); `experiment` by this example.
+
+world:
+  simulation:
+    decision_dt: 1/15
+    physics_dt: 1/240
+    check_invariants: true
+
+  aircraft:                    # the single aircraft profile (homogeneous fleet)
+    radius: 2.08
+    v_max: 20.0
+    a_max: &a_max 5.6618720173484425   # g * tan(30 deg)
+    b_max: *a_max
+    j_max: 20.0
+    t_react: 1.0
+    pilot: compliant
+
+  corridors:
+    main:
+      origin: [0.0, 0.0, 0.0]
+      destination: [2000.0, 0.0, 0.0]
+      lanes:
+        - width: 50.0
+          min_speed: 5.0
+          capacity_reserved: 0.2
+
+experiment:
+  corridor: main
+  headway: 12.0        # s between dispatches (consumer policy)
+  count: 12            # aircraft dispatched in total
+  viewer_speed: 8.0    # simulated seconds per real second at start

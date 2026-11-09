@@ -1,0 +1,307 @@
+"""Simulation: time stepping of the active entities.
+
+The simulation advances the physical and reference states of the active
+entities according to the configured time-stepping scheme. It never decides
+existence, missions or removal; those are Scenario operations.
+
+One decision interval (architecture section 8):
+
+1. complete missions whose aircraft have arrived (s >= L);
+2. apply the caller's dispatch policy (start missions, activate aircraft);
+3. decide: every active aircraft's pilot computes its held command from one
+   snapshot;
+4. physics substeps, commands held: advance all active aircraft from one
+   snapshot, then advance the references of every lane (sequential
+   coupling: references see aircraft at t + h).
+"""
+
+import math
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from loom.models.aircraft import Aircraft
+from loom.models.corridor import Corridor
+from loom.models.mission import Mission, Missions
+from loom.models.quantities import Time
+from loom.models.registry import AircraftRegistry
+from loom.nodes.aircraft_motion import flow as aircraft_motion
+from loom.nodes.aircraft_motion.neighborhood import Neighborhood
+from loom.nodes.piloting import flow as piloting
+from loom.nodes.reference_motion import flow as reference_motion
+from loom.nodes.reference_motion.lane_dynamics import (
+    REFERENCE_UPDATES,
+    SEMI_IMPLICIT_EULER,
+    Intrusion,
+)
+from loom.simulation.invariants import check_invariants
+from loom.simulation.obstacles import formation_members, lane_obstacles
+from loom.simulation.scenario import complete_arrived
+
+RATIO_TOLERANCE = 1e-9
+
+
+@dataclass(frozen=True)
+class SimulationConfig:
+    """Explicit time-stepping configuration (FR-T1)."""
+
+    decision_dt: float = 1.0 / 15.0
+    physics_dt: float = 1.0 / 240.0
+    check_invariants: bool = False
+    reference_update: str = SEMI_IMPLICIT_EULER
+    detect_overlaps: bool = False
+
+    def __post_init__(self) -> None:
+        if self.reference_update not in REFERENCE_UPDATES:
+            raise ValueError(
+                f"reference_update must be one of {REFERENCE_UPDATES}; "
+                f"got {self.reference_update!r}"
+            )
+
+        if not (math.isfinite(self.physics_dt) and math.isfinite(self.decision_dt)):
+            raise ValueError("decision_dt and physics_dt must be finite")
+
+        if self.physics_dt <= 0.0 or self.decision_dt <= 0.0:
+            raise ValueError("decision_dt and physics_dt must be positive")
+
+        ratio = self.decision_dt / self.physics_dt
+        substeps = round(ratio)
+
+        if substeps < 1 or not math.isclose(
+            ratio, substeps, rel_tol=RATIO_TOLERANCE, abs_tol=0.0
+        ):
+            raise ValueError(
+                "decision_dt must be an integer multiple of physics_dt; "
+                f"got ratio {ratio!r}"
+            )
+
+    @property
+    def substeps(self) -> int:
+        """Return the number of physics steps per decision period."""
+
+        return round(self.decision_dt / self.physics_dt)
+
+
+@dataclass(frozen=True)
+class Overlap:
+    """Body overlap between two active aircraft (FR-W5; detect only)."""
+
+    time: float
+    first: str
+    second: str
+    clearance: float
+
+
+@dataclass(frozen=True)
+class FloorIntrusion:
+    """Onset of a floor intrusion (detect only; decisions F3 and A2).
+
+    The reference of ``aircraft`` is, or would have been, inside the floor of
+    ``leader``: the aircraft whose reference leads it, or any lane obstacle
+    with -(r_i + r_k) < g < slot(v_min) (ahead within the floor, level, or
+    behind with the bodies overlapping along the axis; the field keeps the
+    name ``leader``). Typically an obstacle appearing closer than the floor.
+    When the object is the leader the reference stops at the floor or stays
+    where it is; otherwise it keeps moving. The run continues. ``gap`` is the
+    centre gap the unconstrained update would have reached; ``floor`` is
+    slot(v_min). One event per onset and pair (not per step).
+    """
+
+    time: float
+    aircraft: str
+    leader: str
+    gap: float
+    floor: float
+
+
+@dataclass(eq=False)
+class Simulation:
+    """Active entities and the clock of one simulation run.
+
+    Corridors and lanes must be distinct objects (each lane is advanced
+    exactly once per physics step). Advance the run only through
+    ``decision_interval`` or ``run``; ``step`` is the physics phase alone.
+    """
+
+    corridors: list[Corridor]
+    config: SimulationConfig = field(default_factory=SimulationConfig)
+    registry: AircraftRegistry = field(default_factory=AircraftRegistry)
+    missions: Missions = field(default_factory=dict)
+    physics_steps: int = 0
+    decisions: int = 0
+    overlaps: list[Overlap] = field(default_factory=list)
+    floor_intrusions: list[FloorIntrusion] = field(default_factory=list)
+    _intruding: set[tuple[str, str]] = field(default_factory=set, repr=False)
+
+    def __post_init__(self) -> None:
+        lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
+
+        if len({id(corridor) for corridor in self.corridors}) != len(self.corridors):
+            raise ValueError("A corridor is listed more than once")
+
+        if len({id(lane) for lane in lanes}) != len(lanes):
+            raise ValueError("A lane belongs to more than one corridor entry")
+
+    @property
+    def time(self) -> float:
+        """Return the simulation time in seconds (independent of wall clock)."""
+
+        return self.physics_steps * self.config.physics_dt
+
+    def step(self, on_physics_step: "Observer | None" = None) -> None:
+        """Advance one decision period of physics with held commands.
+
+        This is only the physics phase of a decision interval: it does not
+        complete missions or recompute commands. Use ``decision_interval``.
+        ``on_physics_step`` (observation only) is called after every
+        physics step.
+        """
+
+        dt = Time(self.config.physics_dt)
+        lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
+        # Membership changes only at decision boundaries: compute it once.
+        members = {id(lane): formation_members(lane, self.missions) for lane in lanes}
+        owners = {
+            id(mission.reference): aircraft_id
+            for aircraft_id, mission in self.missions.items()
+        }
+
+        for _ in range(self.config.substeps):
+            active = self.registry.active()
+            aircraft_motion.advance(active, dt)
+
+            if self.config.detect_overlaps:
+                self._record_overlaps(active, (self.physics_steps + 1) * dt)
+
+            # Sequential coupling: references see aircraft at t + h, and the
+            # obstacles of each lane are derived from that state (FR-S5).
+            intrusions = []
+            for lane in lanes:
+                obstacles = lane_obstacles(lane, active, members[id(lane)])
+                intrusions += reference_motion.advance(
+                    lane, obstacles, dt, self.config.reference_update
+                )
+
+            self.physics_steps += 1
+            self._record_intrusions(intrusions, owners)
+
+            if on_physics_step is not None:
+                on_physics_step(self)
+
+    def _record_intrusions(
+        self, intrusions: list[Intrusion], owners: dict[int, str]
+    ) -> None:
+        """Record the onset of every floor intrusion (detect only)."""
+
+        current: dict[tuple[str, str], Intrusion] = {}
+        for intrusion in intrusions:
+            owner = owners.get(id(intrusion.particle), "?")
+            leader = intrusion.leader
+            leader_id = (
+                leader.id
+                if isinstance(leader, Aircraft)
+                else owners.get(id(leader), "?")
+            )
+            current[(owner, leader_id)] = intrusion
+        for pair in current.keys() - self._intruding:
+            intrusion = current[pair]
+            self.floor_intrusions.append(
+                FloorIntrusion(
+                    self.time, pair[0], pair[1], intrusion.gap, intrusion.floor
+                )
+            )
+        self._intruding = set(current)
+
+    def _record_overlaps(self, active: list[Aircraft], time: float) -> None:
+        """Record every pair of active aircraft whose bodies overlap.
+
+        The response is *detect only* (open decision FR-W5): the simulation
+        continues and the events are kept in ``overlaps``.
+        """
+
+        if len(active) < 2:
+            return
+        neighborhood = Neighborhood(active)
+        for aircraft in active:
+            for other in neighborhood.nearby(0.0, aircraft):
+                if other.id > aircraft.id:
+                    clearance = (
+                        float(np.linalg.norm(aircraft.position - other.position))
+                        - aircraft.radius
+                        - other.radius
+                    )
+                    self.overlaps.append(
+                        Overlap(time, aircraft.id, other.id, clearance)
+                    )
+
+
+DispatchPolicy = Callable[[Simulation], None]
+"""Caller policy applied at a decision boundary (may call Scenario operations)."""
+
+Observer = Callable[[Simulation], None]
+"""Read-only callback for recording or rendering; must not change the state."""
+
+
+def decision_interval(
+    simulation: Simulation,
+    dispatch: DispatchPolicy | None = None,
+    on_physics_step: Observer | None = None,
+) -> list[Mission]:
+    """Run one decision interval; return the missions completed in it."""
+
+    completed = complete_arrived(simulation.registry, simulation.missions)
+
+    if dispatch is not None:
+        dispatch(simulation)
+
+    for mission in simulation.missions.values():
+        if not any(corridor is mission.corridor for corridor in simulation.corridors):
+            raise ValueError(
+                f"Mission of aircraft {mission.aircraft.id!r} uses a corridor "
+                "that is not part of this simulation"
+            )
+
+    if simulation.config.check_invariants:
+        check_invariants(simulation.registry, simulation.missions, simulation.corridors)
+
+    active = simulation.registry.active()
+    piloting.decide(active, simulation.missions, Neighborhood(active))
+    simulation.decisions += 1
+
+    simulation.step(on_physics_step)
+
+    return completed
+
+
+def run(
+    simulation: Simulation,
+    duration: float,
+    dispatch: DispatchPolicy | None = None,
+    on_interval: Observer | None = None,
+    on_physics_step: Observer | None = None,
+) -> list[Mission]:
+    """Run decision intervals until ``duration`` seconds of simulation time.
+
+    ``dispatch`` is the caller's policy, applied at each decision boundary
+    (after completions, before decisions). ``on_interval`` is for
+    observation only (recording, rendering): it must not call Scenario
+    operations, because it runs after the physics phase.
+    """
+
+    completed: list[Mission] = []
+    ratio = duration / simulation.config.decision_dt
+    intervals = round(ratio)
+
+    if duration < 0.0 or not math.isclose(ratio, intervals, rel_tol=RATIO_TOLERANCE):
+        raise ValueError(
+            f"duration must be a non-negative multiple of decision_dt; got {duration!r}"
+        )
+
+    for _ in range(intervals):
+        completed += decision_interval(simulation, dispatch, on_physics_step)
+
+        if on_interval is not None:
+            on_interval(simulation)
+
+    return completed

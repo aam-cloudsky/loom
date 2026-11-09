@@ -1,0 +1,69 @@
+[project]
+name = "loom"
+version = "0.1.0"
+description = "A computational framework for modeling and simulating dynamic airspace systems."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { file = "LICENSE" }
+dependencies = [
+    "numpy>=2.5.3",
+    "pyyaml>=6.0",
+    "scipy>=1.18.1",
+]
+
+[project.urls]
+Repository = "https://github.com/aam-cloudsky/Loom"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/loom"]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14",
+    "types-PyYAML>=6.0",
+    "pytest>=8",
+    "ruff>=0.9",
+]
+# Interactive examples only; never a runtime dependency of Loom.
+examples = [
+    "pygame-ce>=2.5",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers --strict-config"
+markers = [
+    "slow: long-running simulation (deselect with -m 'not slow')",
+    "acceptance: a functional requirement checked on a scenario (docs/testing.md)",
+    "regression: a recorded outcome that must not change unintentionally",
+]
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 88
+src = ["src", "tests"]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "I",    # isort
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+    "SIM",  # flake8-simplify
+    "RUF",  # ruff-specific
+]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/loom", "tests", "tools"]
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_optional = true
+strict_equality = true

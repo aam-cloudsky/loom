@@ -1,0 +1,39 @@
+# M3 flow: demand at the corridor origin, admission queue, traffic metrics.
+#
+# `world` is read by Loom (loom.config): time stepping, the aircraft profile,
+# corridors and lanes. `experiment` is read by examples/m3_flow (the
+# consumer):
+# demand, run length and the baselines to compare with.
+
+world:
+  simulation:
+    decision_dt: 1/15          # s, pilot decision period (exact fraction)
+    physics_dt: 1/240          # s, must divide decision_dt exactly
+    check_invariants: false
+    detect_overlaps: true          # FR-W5: record every body overlap (detect only)
+
+  aircraft:                    # the single aircraft profile (homogeneous fleet)
+    radius: 2.08             # m
+    v_max: 20.0              # m/s
+    a_max: &a_max 5.6618720173484425   # m/s^2 = g * tan(30 deg bank)
+    b_max: *a_max            # m/s^2, braking
+    j_max: 20.0              # m/s^3, jolt (jerk)
+    t_react: 1.0             # s
+    pilot: compliant
+
+  corridors:
+    main:
+      origin: [0.0, 0.0, 0.0]
+      destination: [500.0, 0.0, 0.0]
+      lanes:
+        - width: 50.0              # m
+          min_speed: 5.0           # m/s
+          capacity_reserved: 0.2   # R: fraction of the lane capacity kept free
+
+experiment:
+  corridor: main
+  duration: 360.0                  # s of simulated time per demand level
+  warmup: 120.0                    # s excluded from throughput (> traversal time ~78 s at v_op)
+  seed: 7                          # Poisson arrivals (consumer policy)
+  demand_per_hour: [300, 600, 900, 1200, 1800, 2400]
+  viewer_demand_per_hour: 900

@@ -1,0 +1,261 @@
+"""Traffic metrics (FR-E1, FR-E5).
+
+``TrafficRecorder`` is a read-only observer: pass ``recorder.on_interval`` to
+``loom.run`` (or call it after every ``decision_interval``). It samples the
+state at the end of every decision interval and summarizes throughput,
+traversal time, mean speed, minimum separation, arrivals, safety events and
+lane occupancy.
+
+Timing convention: ``on_interval`` runs at the end of an interval, while
+missions start (dispatch) and end (``complete_arrived``) at the boundary that
+*opens* the interval. Both events are therefore stamped with the opening
+boundary, ``sim.time - decision_dt``. This assumes ``on_interval`` is called
+once after every interval, as ``loom.run`` does.
+
+Safety definitions (FR-E5), used by every metric:
+
+* **collision**: surface-to-surface clearance between two aircraft < 0
+  (body overlap). The recorder counts overlapping pairs in its samples;
+  every physics step is checked when ``SimulationConfig.detect_overlaps`` is
+  on (``Simulation.overlaps``, FR-W5);
+* **minimum clearance**: the smallest surface-to-surface clearance between
+  any two active aircraft over all samples (all pairs, no cut-off);
+* **formation loss of separation** (operational): two consecutive aircraft
+  of the same lane formation (missions ordered by progress) whose
+  longitudinal centre-to-centre gap is below the follower's separation slot,
+  slot(v) = r_f + r_l + v_e t_react + v_e^2 / 2b with v_e = max(v, v_min)
+  (``models/separation.py``; no reserve);
+* **airspace loss of separation** (physical, decision A3): any two active
+  aircraft, with or without a mission, in any lane or none, whose surface
+  clearance c_ij = |p_i - p_j| - r_i - r_j is below the separation minimum
+  c_min. By default c_min is the floor clearance of the fleet less one
+  tracking length, v_min t_react + v_min^2 / 2b - r, with the smallest lane
+  v_min of the simulation (decision D-15): references hold the floor
+  clearance exactly in a jam, and aircraft track them within a scale L = r.
+  A policy value can be set instead (``separation_minimum``). Invariant
+  c_min >= 0: a configured negative value is rejected when the recorder is
+  built; a derived value that comes out negative (a large radius against a
+  small floor clearance) is clamped to 0 and ``separation_minimum_clamped``
+  records it (also a ``summary`` key). The tracking-length discount of D-15
+  is a convention for the metric, not a bound on pilot error, so a collision
+  (c_ij < 0 <= c_min) is always an airspace loss of separation.
+
+Units: ``*_losses_of_separation`` and ``collisions`` count **pair-samples**
+(one per pair per decision interval, so they scale with the decision rate);
+``*_loss_events`` count **onsets** (a pair entering the breach; a pair that
+stays in breach counts once).
+
+The three levels nest: collision (c < 0) is an airspace loss of separation
+(c < c_min); a formation loss of separation is an operational, speed-
+dependent breach between members of one formation and may happen with no
+physical loss (at speed the slot is larger than the floor).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from itertools import pairwise
+
+import numpy as np
+
+from loom.models.aircraft import Aircraft, AircraftId
+from loom.models.mission import Mission, lane_of
+from loom.models.separation import slot
+from loom.simulation.simulation import Simulation
+
+
+@dataclass
+class TrafficRecorder:
+    """Samples a simulation at decision boundaries and summarizes it."""
+
+    simulation: Simulation
+    entered: dict[AircraftId, float] = field(default_factory=dict)
+    completed: dict[AircraftId, float] = field(default_factory=dict)
+    entry_progress: dict[AircraftId, tuple[float, float]] = field(default_factory=dict)
+    distance_to_arrival: dict[AircraftId, float] = field(default_factory=dict)
+    min_clearance: float = np.inf
+    collisions: int = 0
+    formation_losses_of_separation: int = 0
+    airspace_losses_of_separation: int = 0
+    formation_loss_events: int = 0
+    airspace_loss_events: int = 0
+    separation_minimum: float | None = None
+    separation_minimum_clamped: bool = field(default=False, init=False)
+    occupancy_samples: list[int] = field(default_factory=list)
+    speed_samples: list[float] = field(default_factory=list)
+    samples: int = 0
+    _previous: set[AircraftId] = field(default_factory=set)
+    _formation_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
+    _airspace_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        if self.separation_minimum is not None and not self.separation_minimum >= 0.0:
+            raise ValueError(
+                f"separation_minimum must be >= 0, got {self.separation_minimum!r}"
+            )
+
+    def on_interval(self, sim: Simulation) -> None:
+        boundary = sim.time - sim.config.decision_dt
+        current = set(sim.missions)
+        for aircraft_id in current - self._previous:
+            self.entered.setdefault(aircraft_id, boundary)
+            mission = sim.missions[aircraft_id]
+            progress = mission.corridor.progress(mission.aircraft.position)
+            self.entry_progress.setdefault(aircraft_id, (sim.time, progress))
+            self.distance_to_arrival.setdefault(
+                aircraft_id, mission.corridor.length - progress
+            )
+        for aircraft_id in self._previous - current:
+            self.completed.setdefault(aircraft_id, boundary)
+        self._previous = current
+        self.samples += 1
+
+        active = sim.registry.active()
+        self.occupancy_samples.append(len(current))
+        self.speed_samples.extend(
+            float(np.linalg.norm(a.velocity)) for a in current_aircraft(sim)
+        )
+
+        clearances = pairwise_clearances(active)
+        if clearances.size:
+            self.collisions += int(np.count_nonzero(clearances < 0.0))
+            self.min_clearance = min(self.min_clearance, float(clearances.min()))
+            minimum = self.airspace_separation_minimum(active)
+            i, j = np.triu_indices(len(active), k=1)
+            breached = np.flatnonzero(clearances < minimum)
+            self.airspace_losses_of_separation += int(breached.size)
+            pairs = {
+                tuple(sorted((active[i[k]].id, active[j[k]].id))) for k in breached
+            }
+            self.airspace_loss_events += len(pairs - self._airspace_breaches)
+            self._airspace_breaches = pairs
+        else:
+            self._airspace_breaches = set()
+
+        formation_pairs: set[tuple[AircraftId, AircraftId]] = set()
+        formations: dict[int, list[Mission]] = {}
+        for mission in sim.missions.values():
+            formations.setdefault(id(lane_of(mission)), []).append(mission)
+        for members in formations.values():
+            corridor = members[0].corridor
+            ordered = sorted(
+                members, key=lambda m: corridor.progress(m.aircraft.position)
+            )
+            for follower, leader in pairwise(ordered):
+                f, lead = follower.aircraft, leader.aircraft
+                min_speed = lane_of(follower).min_speed
+                gap = corridor.progress(lead.position) - corridor.progress(f.position)
+                speed = float(np.linalg.norm(f.velocity))
+                needed = slot(
+                    speed, min_speed, f.t_react, f.b_max, f.radius, lead.radius
+                )
+                if gap < needed:
+                    self.formation_losses_of_separation += 1
+                    formation_pairs.add((f.id, lead.id))
+        self.formation_loss_events += len(formation_pairs - self._formation_breaches)
+        self._formation_breaches = formation_pairs
+
+    def airspace_separation_minimum(self, active: list[Aircraft]) -> float:
+        """Return c_min (m, surface clearance) for the airspace metric (A3).
+
+        ``separation_minimum`` if set. Otherwise (decision D-15) the floor
+        clearance less one tracking length,
+
+            c_min = v_min t_react + v_min^2 / 2b - r,
+
+        with the smallest lane v_min of the simulation and the fleet's
+        t_react, b and radius r (the baseline tracking length L = r, S2).
+        References hold the floor clearance exactly in a jam and aircraft
+        track them with errors of order L, so a breach smaller than L is
+        tracking noise, not a physical loss. Computed from the aircraft
+        active at the first sample with two aircraft and then fixed (the
+        fleet is homogeneous, S13); with a mixed fleet set it explicitly.
+        A negative derived value is clamped to 0 (c_min >= 0) and
+        ``separation_minimum_clamped`` is set.
+        """
+
+        if self.separation_minimum is None:
+            lanes = [lane for c in self.simulation.corridors for lane in c.lanes]
+            if not lanes:
+                raise ValueError("no lane: set TrafficRecorder.separation_minimum")
+            v_min = min(lane.min_speed for lane in lanes)
+            derived = max(
+                v_min * a.t_react + v_min * v_min / (2.0 * a.b_max) - a.radius
+                for a in active
+            )
+            self.separation_minimum_clamped = derived < 0.0
+            self.separation_minimum = max(derived, 0.0)
+        return self.separation_minimum
+
+    def summary(self, warmup: float = 0.0) -> dict[str, float | int | None]:
+        """Return the FR-E1 metrics (arrivals counted after ``warmup`` s)."""
+
+        sim = self.simulation
+        window = max(sim.time - warmup, 1e-9)
+        arrivals = [t for t in self.completed.values() if t >= warmup]
+        traversal = [
+            self.completed[i] - self.entered[i]
+            for i in self.completed
+            if i in self.entered
+        ]
+        # Space-mean travel speed: total distance / total time, over missions
+        # observed from their first sample to completion. Each mission uses
+        # its own corridor and its own progress at the first sample, so
+        # corridors of different lengths and mid-corridor starts are handled.
+        travelled = [
+            (self.distance_to_arrival[i], self.completed[i] - self.entry_progress[i][0])
+            for i in self.completed
+            if i in self.entry_progress
+        ]
+        total_time = sum(t for _, t in travelled)
+        return {
+            "simulated_s": sim.time,
+            "arrivals": len(arrivals),
+            "throughput_per_hour": len(arrivals) / window * 3600.0,
+            "mean_traversal_time_s": float(np.mean(traversal)) if traversal else None,
+            "mean_travel_speed_mps": (
+                sum(d for d, _ in travelled) / total_time if total_time > 0 else None
+            ),
+            "mean_instant_speed_mps": (
+                float(np.mean(self.speed_samples)) if self.speed_samples else None
+            ),
+            "min_clearance_m": None
+            if np.isinf(self.min_clearance)
+            else self.min_clearance,
+            "collisions": self.collisions,
+            "formation_losses_of_separation": self.formation_losses_of_separation,
+            "airspace_losses_of_separation": self.airspace_losses_of_separation,
+            "formation_loss_events": self.formation_loss_events,
+            "airspace_loss_events": self.airspace_loss_events,
+            "separation_minimum_m": self.separation_minimum,
+            "separation_minimum_clamped": self.separation_minimum_clamped,
+            "mean_occupancy": (
+                float(np.mean(self.occupancy_samples))
+                if self.occupancy_samples
+                else 0.0
+            ),
+            "max_occupancy": max(self.occupancy_samples, default=0),
+            "floor_intrusions": len(sim.floor_intrusions),
+        }
+
+
+def pairwise_clearances(aircraft: list[Aircraft]) -> np.ndarray:
+    """Surface-to-surface clearance of every unordered pair (FR-W4 formula).
+
+    Exact over all pairs (no distance cut-off), so the minimum is global.
+    Cost O(N^2) per sample, evaluated once per decision interval.
+    """
+
+    if len(aircraft) < 2:
+        return np.empty(0)
+    positions = np.asarray([a.position for a in aircraft], dtype=float)
+    radii = np.asarray([a.radius for a in aircraft], dtype=float)
+    i, j = np.triu_indices(len(aircraft), k=1)
+    distance = np.linalg.norm(positions[i] - positions[j], axis=1)
+    return distance - radii[i] - radii[j]
+
+
+def current_aircraft(sim: Simulation) -> list[Aircraft]:
+    """Aircraft that currently have a mission."""
+
+    return [mission.aircraft for mission in sim.missions.values()]
