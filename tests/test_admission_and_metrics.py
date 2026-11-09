@@ -364,3 +364,72 @@ def test_occupancy_counts_references_held_at_the_destination() -> None:
     lane.formation.in_transit.remove(mission.reference)
     lane.formation.at_destination.append(mission.reference)
     assert lane_occupancy(lane) == 1
+
+
+def overlapping_large_aircraft(sim: Simulation) -> None:
+    """Activate two hovering aircraft of radius 10 m overlapping by 1 m."""
+
+    for name, x in (("x", 300.0), ("y", 319.0)):
+        plane = aircraft(name, pilot=HoverPilot())
+        plane.radius = 10.0
+        activate(sim.registry, plane, Position(vec(x)), Velocity(vec(0.0)))
+
+
+def test_derived_separation_minimum_is_clamped_at_zero() -> None:
+    """I3: with r = 10 m the D-15 formula gives about -2.79 m; c_min >= 0."""
+
+    unclamped = FLOOR_CLEARANCE - 10.0
+    assert unclamped == pytest.approx(-2.792, abs=1e-3)
+    sim = simulation()
+    overlapping_large_aircraft(sim)
+    recorder = TrafficRecorder(sim)
+    recorder.on_interval(sim)
+    assert recorder.separation_minimum == 0.0
+    summary = recorder.summary()
+    assert summary["separation_minimum_m"] == 0.0
+    assert summary["separation_minimum_clamped"] is True
+
+
+def test_collision_is_an_airspace_loss_when_the_minimum_is_clamped() -> None:
+    """I3: with r = 10 m a 1 m body overlap is a collision and a loss event."""
+
+    sim = simulation()
+    overlapping_large_aircraft(sim)
+    recorder = TrafficRecorder(sim)
+    recorder.on_interval(sim)
+    assert recorder.min_clearance == pytest.approx(-1.0)
+    summary = recorder.summary()
+    assert summary["collisions"] == 1
+    assert summary["airspace_losses_of_separation"] == 1
+    assert summary["airspace_loss_events"] == 1
+
+
+def test_default_separation_minimum_is_not_clamped() -> None:
+    """I3: the default profile (r = 2.08 m, v_min 5) keeps c_min = 5.13 m."""
+
+    sim = simulation()
+    for name, x in (("x", 300.0), ("y", 380.0)):
+        activate(
+            sim.registry,
+            aircraft(name, pilot=HoverPilot()),
+            Position(vec(x)),
+            Velocity(vec(0.0)),
+        )
+    recorder = TrafficRecorder(sim)
+    recorder.on_interval(sim)
+    assert recorder.separation_minimum == pytest.approx(C_MIN)
+    assert recorder.separation_minimum == pytest.approx(5.13, abs=0.01)
+    assert recorder.summary()["separation_minimum_clamped"] is False
+
+
+def test_negative_policy_separation_minimum_is_rejected() -> None:
+    """I3: a policy c_min must be >= 0, checked when the recorder is built."""
+
+    with pytest.raises(ValueError):
+        TrafficRecorder(simulation(), separation_minimum=-1.0)
+
+
+@pytest.mark.parametrize("minimum", [0.0, 2.0])
+def test_non_negative_policy_separation_minimum_is_accepted(minimum: float) -> None:
+    recorder = TrafficRecorder(simulation(), separation_minimum=minimum)
+    assert recorder.separation_minimum == minimum

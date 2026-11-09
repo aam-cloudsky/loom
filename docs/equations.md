@@ -44,6 +44,8 @@ a is the acceleration applied during the step, produced by §3.
 
 Velocity is never clipped after integration.
 
+**One acceleration limit in every direction (decision D-16).** a_max bounds the applied acceleration in every direction, braking included: a multirotor accelerates and brakes by tilting. b_max does not enter the actuator; it is the planning deceleration (§7).
+
 **Why a jolt limit (physical justification, decision S1).** A multirotor changes its horizontal acceleration by tilting. Tilting takes time, so the acceleration cannot jump: its rate of change is bounded by the attitude response. The jolt limit is the point-mass stand-in for that response. Without it, a command could reverse the acceleration within one step. That would make tracking look better than any aircraft can fly, and that would flatter safety results.
 
 **Why j_max = 20 m/s³ (numeric value, decision B5): an experimental hypothesis, not a measured value.** In this model, the time to go from zero to full acceleration is τ = a_max / j_max = 5.66 / 20 ≈ 0.28 s. Read as an attitude response time, it is typical of small agile multirotors and probably optimistic for passenger-size eVTOL aircraft. No source fixes the value for the fleet Loom represents. It stays an explicit hypothesis to be varied in sensitivity experiments.
@@ -92,7 +94,7 @@ where r̂_ji = (p_i − p_j)/(‖p_i − p_j‖ + ε) points from j to i (unit u
 
   v_ref(x) = min( √(v_min² + 2·a_max·x), v_max, v_op, √(v_min² + 2·b_max·max(0, L − x)) )
 
-v_min is a lane parameter; v_op is the lane's **operating speed**, derived from its capacity and reserve (§11, `Lane.operating_speed`); a_max, b_max, v_max are the reference's constants, copied from its aircraft at `start_mission` (decision D1).
+v_min is a lane parameter, with v_min > 0 (decision D-16: it divides the IDM ratio v/v_ref at x = 0 and sets the admission spacing; `Lane` and the configuration reject v_min ≤ 0); v_op is the lane's **operating speed**, derived from its capacity and reserve (§11, `Lane.operating_speed`); a_max, b_max, v_max are the reference's constants, copied from its aircraft at `start_mission` (decision D1).
 
 ## 7. Separation slot and reference acceleration (IDM)
 
@@ -108,6 +110,7 @@ v_min is a lane parameter; v_op is the lane's **operating speed**, derived from 
 - **Floor.** v_e = max(v, v_min): there is no d(0). Every desired gap is at least **slot(v_min)**, which is the IDM standstill term s0 (11.37 m for the default aircraft and v_min = 5 m/s).
 - **No reserve in the gap.** The capacity reserve R enters only the count of aircraft (§11). (Until 2026-10-17 the gap was β·d(v), with β = 1/(1 − R), no bodies and no floor; that made s* → 0 as v → 0 and let references creep to an obstacle's centre, X3.)
 - Without a leader the interaction term is 0. A leader always has g > 0 (§9).
+- **b_max is the planning deceleration** (decision D-16): the braking that v_ref (§6), the IDM, the slot and d_safe (§5) assume. Invariant **b_max ≤ a_max** (`Aircraft` and the configuration reject b_max > a_max): the plan never assumes a braking the aircraft cannot deliver, since the actuator limits it by a_max in every direction (§3). b_max = a_max is the default parameter value in the configurations; no equation imposes it. An aircraft braking harder than b_max (up to a_max) is not a violation.
 
 **Reading s\* and g.** g is the distance the reference *has* to its leader; s\* is the distance it *wants* at its current speed. The term (s\*/g)² brakes when g < s\* and fades when g ≫ s\*. The term (v/v₀)⁴ fades the acceleration as v approaches the free speed v₀ = v_ref. In a steady column both terms must add to 1, so the column's gap is s\*(v)/√(1 − (v/v₀)⁴), larger than the slot and unbounded at v = v₀: an IDM column runs below v_op.
 
@@ -190,7 +193,7 @@ Further rules:
 **Metrics.**
 - **collision:** c_ij < 0 in a sample; **minimum clearance:** min of c_ij over all pairs and samples;
 - **formation loss of separation** (operational): consecutive members of one lane formation, ordered by progress, whose centre gap is below the follower's slot(v), with its own lane's v_min;
-- **airspace loss of separation** (physical, decision A3): any two active aircraft, with or without a mission, in any lane or none, with c_ij < c_min. By default (decision D-15) c_min = v_min·t_react + v_min²/(2·b_max) − r: the floor clearance slot(v_min) − 2r, with the smallest lane v_min, less one tracking length L = r. For the default aircraft at v_min = 5 m/s this is 7.21 − 2.08 = 5.13 m. References hold the floor clearance exactly in a jam, and aircraft track them with errors of order L, so a smaller breach is tracking noise. A policy value can replace it (`TrafficRecorder.separation_minimum`).
+- **airspace loss of separation** (physical, decision A3): any two active aircraft, with or without a mission, in any lane or none, with c_ij < c_min. By default (decision D-15) c_min = v_min·t_react + v_min²/(2·b_max) − r: the floor clearance slot(v_min) − 2r, with the smallest lane v_min, less one tracking length L = r. For the default aircraft at v_min = 5 m/s this is 7.21 − 2.08 = 5.13 m. References hold the floor clearance exactly in a jam, and aircraft track them with errors of order L, so a smaller breach is tracking noise. A policy value can replace it (`TrafficRecorder.separation_minimum`). Invariant **c_min ≥ 0** (decision D-16): a configured negative value is rejected; a derived value that comes out negative (a large r against a small floor clearance) is clamped to 0 and the summary key `separation_minimum_clamped` is true. The tracking-length discount is a convention of the metric, not a bound on pilot error, so a collision is always an airspace loss.
   - **Units:** `*_losses_of_separation` and `collisions` count *pair-samples* (one per pair and decision interval, so they scale with the decision rate). `*_loss_events` count *onsets*: a pair that stays in breach counts once.
   - **Known behavior of the formation metric:** in a jam, followers sit at the floor slot(v_min) and their tracking jitter crosses it, so formation losses are counted at the floor (106 onsets in a 90 s jammed 300 m lane). Read them together with the airspace metric (1 onset in the same run: the lead aircraft near the obstacle).
   - The three levels nest: a collision (c < 0) is also an airspace loss. A formation loss is speed-dependent and can occur without a physical loss.

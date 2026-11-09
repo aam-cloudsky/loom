@@ -32,8 +32,13 @@ Safety definitions (FR-E5), used by every metric:
   tracking length, v_min t_react + v_min^2 / 2b - r, with the smallest lane
   v_min of the simulation (decision D-15): references hold the floor
   clearance exactly in a jam, and aircraft track them within a scale L = r.
-  A policy value can be set instead (``separation_minimum``). Collisions are
-  included (c_ij < 0 < c_min).
+  A policy value can be set instead (``separation_minimum``). Invariant
+  c_min >= 0: a configured negative value is rejected when the recorder is
+  built; a derived value that comes out negative (a large radius against a
+  small floor clearance) is clamped to 0 and ``separation_minimum_clamped``
+  records it (also a ``summary`` key). The tracking-length discount of D-15
+  is a convention for the metric, not a bound on pilot error, so a collision
+  (c_ij < 0 <= c_min) is always an airspace loss of separation.
 
 Units: ``*_losses_of_separation`` and ``collisions`` count **pair-samples**
 (one per pair per decision interval, so they scale with the decision rate);
@@ -75,12 +80,19 @@ class TrafficRecorder:
     formation_loss_events: int = 0
     airspace_loss_events: int = 0
     separation_minimum: float | None = None
+    separation_minimum_clamped: bool = field(default=False, init=False)
     occupancy_samples: list[int] = field(default_factory=list)
     speed_samples: list[float] = field(default_factory=list)
     samples: int = 0
     _previous: set[AircraftId] = field(default_factory=set)
     _formation_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
     _airspace_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        if self.separation_minimum is not None and not self.separation_minimum >= 0.0:
+            raise ValueError(
+                f"separation_minimum must be >= 0, got {self.separation_minimum!r}"
+            )
 
     def on_interval(self, sim: Simulation) -> None:
         boundary = sim.time - sim.config.decision_dt
@@ -158,6 +170,8 @@ class TrafficRecorder:
         tracking noise, not a physical loss. Computed from the aircraft
         active at the first sample with two aircraft and then fixed (the
         fleet is homogeneous, S13); with a mixed fleet set it explicitly.
+        A negative derived value is clamped to 0 (c_min >= 0) and
+        ``separation_minimum_clamped`` is set.
         """
 
         if self.separation_minimum is None:
@@ -165,10 +179,12 @@ class TrafficRecorder:
             if not lanes:
                 raise ValueError("no lane: set TrafficRecorder.separation_minimum")
             v_min = min(lane.min_speed for lane in lanes)
-            self.separation_minimum = max(
+            derived = max(
                 v_min * a.t_react + v_min * v_min / (2.0 * a.b_max) - a.radius
                 for a in active
             )
+            self.separation_minimum_clamped = derived < 0.0
+            self.separation_minimum = max(derived, 0.0)
         return self.separation_minimum
 
     def summary(self, warmup: float = 0.0) -> dict[str, float | int | None]:
@@ -212,6 +228,7 @@ class TrafficRecorder:
             "formation_loss_events": self.formation_loss_events,
             "airspace_loss_events": self.airspace_loss_events,
             "separation_minimum_m": self.separation_minimum,
+            "separation_minimum_clamped": self.separation_minimum_clamped,
             "mean_occupancy": (
                 float(np.mean(self.occupancy_samples))
                 if self.occupancy_samples

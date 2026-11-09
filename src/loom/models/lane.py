@@ -44,6 +44,9 @@ class Lane:
     operating_speed: Speed = NO_SPEED_CAP
 
     def __post_init__(self) -> None:
+        if not self.min_speed > 0.0:
+            raise ValueError(f"min_speed must be > 0, got {self.min_speed!r}")
+
         if not 0.0 <= self.capacity_reserved < 1.0:
             raise ValueError(
                 "capacity_reserved must satisfy 0 <= capacity_reserved < 1"

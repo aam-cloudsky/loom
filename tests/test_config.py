@@ -179,3 +179,41 @@ def test_invalid_yaml_is_reported(tmp_path: Path) -> None:
     broken.write_text("world: [unclosed\n")
     with pytest.raises(ConfigError, match="invalid YAML"):
         config.load(broken)
+
+
+@pytest.mark.parametrize("min_speed", [0.0, -1.0])
+def test_lane_min_speed_must_be_positive(min_speed: float) -> None:
+    """I1 on the configuration path: reported at load, naming the field."""
+
+    with pytest.raises(ConfigError, match=re.escape("lanes[0].min_speed")):
+        config.from_mapping(
+            variant(world__corridors__main__lanes__0__min_speed=min_speed)
+        )
+
+
+def test_lane_min_speed_zero_is_rejected_when_loading_a_file(tmp_path: Path) -> None:
+    text = X1_YAML.read_text()
+    assert text.count("min_speed: 5.0") == 1
+    path = tmp_path / "zero.yaml"
+    path.write_text(text.replace("min_speed: 5.0", "min_speed: 0"))
+    with pytest.raises(ConfigError, match=re.escape("lanes[0].min_speed")):
+        config.load(path)
+
+
+def test_planning_deceleration_above_a_max_is_rejected() -> None:
+    """I2 on the configuration path: the message names the field and values."""
+
+    changes = {"world__aircraft__a_max": 4.25, "world__aircraft__b_max": 6.5}
+    with pytest.raises(ConfigError) as error:
+        config.from_mapping(variant(**changes))
+    message = str(error.value)
+    assert "aircraft.b_max" in message
+    assert "6.5" in message
+    assert "4.25" in message
+
+
+@pytest.mark.parametrize("b_max", [4.25, 3.0])
+def test_planning_deceleration_up_to_a_max_is_accepted(b_max: float) -> None:
+    changes = {"world__aircraft__a_max": 4.25, "world__aircraft__b_max": b_max}
+    loaded = config.from_mapping(variant(**changes))
+    assert loaded.world.aircraft.b_max == b_max

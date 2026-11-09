@@ -213,6 +213,11 @@ def _aircraft(data: object, path: str) -> AircraftConfig:
     }
     if values["t_react"] < 0.0:
         raise ConfigError(f"{path}.t_react: must be >= 0")
+    if values["b_max"] > values["a_max"]:
+        raise ConfigError(
+            f"{path}.b_max: must be <= a_max, got b_max={values['b_max']!r} "
+            f"and a_max={values['a_max']!r}"
+        )
     return AircraftConfig(pilot=str(pilot), **values)
 
 
@@ -241,7 +246,7 @@ def _lane(data: object, path: str) -> LaneConfig:
     )
     return LaneConfig(
         width=_number(spec["width"], f"{path}.width", positive=True),
-        min_speed=_number(spec["min_speed"], f"{path}.min_speed"),
+        min_speed=_number(spec["min_speed"], f"{path}.min_speed", positive=True),
         capacity_reserved=_number(
             spec["capacity_reserved"], f"{path}.capacity_reserved"
         ),

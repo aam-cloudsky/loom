@@ -1,16 +1,20 @@
 """Corridor, mission, registry and formation contracts."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
-from helpers import aircraft, corridor, lane, vec
+from helpers import A_MAX, aircraft, corridor, lane, vec
 from loom import (
     AircraftRegistry,
     Corridor,
     Formation,
+    Lane,
     Mission,
     Position,
     ReferenceParticle,
+    Speed,
     Velocity,
     lane_of,
     reference_of,
@@ -114,3 +118,41 @@ def test_mutable_domain_objects_compare_by_identity() -> None:
     assert Formation() != Formation()
     assert lane() != lane()
     assert AircraftRegistry() != AircraftRegistry()
+
+
+@pytest.mark.parametrize("min_speed", [0.0, -1.0])
+def test_lane_rejects_a_non_positive_min_speed(min_speed: float) -> None:
+    """I1: min_speed > 0 (it divides the IDM ratio and the admission spacing)."""
+
+    with pytest.raises(ValueError):
+        replace(lane(), min_speed=Speed(min_speed))
+
+
+def test_zero_min_speed_fails_at_lane_construction_not_in_the_idm() -> None:
+    """I1, diagnostic crash: a hand-built lane with min_speed = 0 and a mission
+    started at progress 0 with positive speed used to reach ZeroDivisionError
+    in the IDM at the first decision interval; it must fail when the lane is
+    built instead."""
+
+    with pytest.raises(ValueError):
+        Lane(
+            origin=Position(vec(0.0)),
+            destiny=Position(vec(2000.0)),
+            width=50.0,
+            min_speed=Speed(0.0),
+            capacity_reserved=0.2,
+            formation=Formation(),
+        )
+
+
+def test_aircraft_rejects_a_planning_deceleration_above_a_max() -> None:
+    """I2: b_max <= a_max (the actuator is isotropic in a_max)."""
+
+    with pytest.raises(ValueError):
+        replace(aircraft("a"), b_max=A_MAX + 0.1)
+
+
+@pytest.mark.parametrize("b_max", [A_MAX, A_MAX - 1.0])
+def test_aircraft_accepts_a_planning_deceleration_up_to_a_max(b_max: float) -> None:
+    plane = replace(aircraft("a"), b_max=b_max)
+    assert plane.b_max == b_max

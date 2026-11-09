@@ -62,6 +62,7 @@ Full discussions are kept outside the repository, in `references/raw/discussions
 | D-13 | 2026-10-17 | The one-writer rule stays a convention, now tested | active | §3 |
 | D-14 | 2026-10-17 | Keep this decision history, in this format | active | §3 |
 | D-15 | 2026-10-17 | Default c_min = floor clearance less one tracking length; losses also reported as onset events | active | §3 |
+| D-16 | 2026-11-09 | Domain invariants: min_speed > 0, b_max ≤ a_max, c_min ≥ 0 | active | §4 |
 
 ## 3. Decisions of the third review round (2026-10-17)
 
@@ -248,3 +249,32 @@ Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, t
 - **Examples.**
   - (+) A cooperative aircraft 5.1 m from a hovering one is one event however long it stays.
   - (−) Counting 3019 losses for one jam.
+
+## 4. Domain invariants (2026-11-09)
+
+### D-16. Domain invariants: min_speed > 0, b_max ≤ a_max, c_min ≥ 0
+- **Decision.**
+  - **I1. min_speed > 0.** `Lane` raises `ValueError` and the configuration raises `ConfigError` at `...lanes[i].min_speed` when min_speed ≤ 0. min_speed = 0 is forbidden.
+  - **I2. b_max ≤ a_max.** `Aircraft` raises `ValueError` and the configuration raises `ConfigError` at `aircraft.b_max` when b_max > a_max. b_max is the planning deceleration (v_ref, IDM, slot, d_safe); the actuator limits the aircraft by a_max in every direction. b_max = a_max is the default parameter value of the configurations, not a rule of any equation.
+  - **I3. c_min ≥ 0.** `TrafficRecorder` rejects a configured negative `separation_minimum`. A derived D-15 value below 0 is clamped to 0, and `separation_minimum_clamped` records it in the summary.
+- **For (+).**
+  - I1: min_speed divides the IDM ratio v/v_ref at x = 0 and sets the admission spacing. A hand-built lane with min_speed = 0 and a mission started at progress 0 with positive speed reached `ZeroDivisionError` in the IDM at the first decision interval; it now fails where the lane is built.
+  - I2: a multirotor accelerates and brakes by tilting, so one limit, a_max, bounds it in every direction. With b_max ≤ a_max the plan never assumes a braking the aircraft cannot deliver.
+  - I3: a negative minimum would count overlapping bodies as separated. With c_min ≥ 0 every collision is an airspace loss, as A3 states.
+  - No trajectory changes: the golden masters stay bit-identical.
+- **Against (−).**
+  - I1 removes lanes whose minimum speed is 0. A mission can still start at rest explicitly (speed 0 at `start_mission`).
+  - I3 adds a summary key and a flag that readers must know about.
+- **Trade-offs.**
+  - Three checks at construction and at load, in exchange for errors that name the field instead of failures deep in the simulation.
+  - The D-15 tracking-length discount stays a convention of the metric, not a bound on pilot error; the clamp only keeps it from going below 0.
+- **Rejected.**
+  - Supporting min_speed = 0: every use of v_min (IDM ratio, slot floor, admission spacing, entry speed) would need a special case, and the corridor model enters at v_min.
+  - A separate braking limit in the actuator, or allowing b_max > a_max: the actuator would brake harder than the attitude response allows, or the plan would assume a braking the aircraft cannot deliver.
+  - Changing the D-15 formula: it would change a decided metric for a case (a large radius against a small floor clearance) that the clamp already covers.
+- **Examples.**
+  - (+) The default lane (v_min = 5 m/s) and aircraft (b_max = a_max = 5.66 m/s²) load unchanged; c_min = 5.13 m, not clamped.
+  - (+) An aircraft with b_max = 3 m/s² and a_max = 4.25 m/s² is accepted.
+  - (−) `min_speed: 0` in a YAML file fails at load with `ConfigError` naming `lanes[0].min_speed`.
+  - (−) b_max = 6.5 m/s² with a_max = 4.25 m/s² fails at load with `ConfigError` naming `aircraft.b_max` and both values.
+  - (+) Two hovering aircraft of radius 10 m: the D-15 value is about −2.79 m, so c_min = 0 with the flag set, and a 1 m body overlap counts as a collision and an airspace loss.
