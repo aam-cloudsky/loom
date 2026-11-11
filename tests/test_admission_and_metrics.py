@@ -125,7 +125,13 @@ def test_recorder_counts_formation_losses_of_separation_and_clearance() -> None:
     sim = simulation()
     leader, follower = aircraft("lead"), aircraft("follow")
     start_mission(sim.registry, sim.missions, leader, sim.corridors[0], 105.0, 10.0)
-    start_mission(sim.registry, sim.missions, follower, sim.corridors[0], 100.0, 10.0)
+    mission = start_mission(
+        sim.registry, sim.missions, follower, sim.corridors[0], 50.0, 10.0
+    )
+    # A breach start_mission refuses (B1) is built by moving the follower and
+    # its reference to 5 m behind the leader.
+    follower.position = Position(vec(100.0))
+    mission.reference.position = Position(vec(100.0))
     recorder = TrafficRecorder(sim)
     recorder.on_interval(sim)
     assert recorder.formation_losses_of_separation == 1  # 5 m < slot(10 m/s)
@@ -267,10 +273,12 @@ def test_admission_caps_occupancy_at_available_aircraft() -> None:
     plane = aircraft("next")
     available = lane.capacity(AircraftProfile.of(plane)).available_aircraft
     queue = OriginQueue(sim.corridors[0])
-    # Fill the lane with N_av missions far from the origin (entry is clear).
+    # Fill the lane with N_av missions far from the origin (entry is clear),
+    # 12 m apart, beyond the floor slot(v_min) = 11.37 m (B1).
     for index in range(available):
         filler = aircraft(f"fill-{index:03d}")
-        start_mission(sim.registry, sim.missions, filler, sim.corridors[0], 1000.0)
+        progress = 1999.0 - 12.0 * index
+        start_mission(sim.registry, sim.missions, filler, sim.corridors[0], progress)
     assert lane_occupancy(lane) == available
     assert entry_clear(sim, lane, plane)
     assert not lane_has_capacity(lane, plane)

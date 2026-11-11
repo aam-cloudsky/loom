@@ -180,3 +180,51 @@ def test_invariants_catch_a_mismatched_registry_key() -> None:
     sim.registry.aircraft["b"] = aircraft("a")
     with pytest.raises(InvariantViolation):
         check_invariants(sim.registry, sim.missions, sim.corridors)
+
+
+# --- B1: coincident references are rejected ---------------------------------
+
+
+def _floor() -> float:
+    """slot(v_min) of the default helper aircraft on the helper lane."""
+
+    from helpers import A_MAX
+
+    return 2 * 2.08 + 5.0 * 1.0 + 25.0 / (2.0 * A_MAX)
+
+
+def test_start_mission_rejects_a_reference_at_the_same_progress() -> None:
+    sim = simulation()
+    start_mission(sim.registry, sim.missions, aircraft("a"), sim.corridors[0], 100.0)
+    second = aircraft("b")
+    with pytest.raises(ValueError, match="closer than slot"):
+        start_mission(sim.registry, sim.missions, second, sim.corridors[0], 100.0)
+    assert "b" not in sim.missions
+    assert "b" not in sim.registry.aircraft  # atomic: nothing changed
+
+
+def test_start_mission_rejects_inside_the_floor_ahead_and_behind() -> None:
+    sim = simulation()
+    start_mission(sim.registry, sim.missions, aircraft("a"), sim.corridors[0], 100.0)
+    floor = _floor()
+    for name, progress in (
+        ("ahead", 100.0 + floor - 1e-6),
+        ("behind", 100.0 - floor + 1e-6),
+    ):
+        with pytest.raises(ValueError, match="closer than slot"):
+            start_mission(
+                sim.registry, sim.missions, aircraft(name), sim.corridors[0], progress
+            )
+
+
+def test_start_mission_accepts_exactly_the_floor() -> None:
+    sim = simulation()
+    start_mission(sim.registry, sim.missions, aircraft("a"), sim.corridors[0], 100.0)
+    floor = _floor()
+    start_mission(
+        sim.registry, sim.missions, aircraft("b"), sim.corridors[0], 100.0 + floor
+    )
+    start_mission(
+        sim.registry, sim.missions, aircraft("c"), sim.corridors[0], 100.0 - floor
+    )
+    assert {"a", "b", "c"} <= set(sim.missions)
