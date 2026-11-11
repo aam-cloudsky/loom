@@ -1,0 +1,52 @@
+# Reserve under crossings, 500 m variant: the same study on a lane ten times
+# shorter, for pipeline checks and preliminary curves while the 5 km lane is
+# too slow to simulate in Python (docs/analysis/performance_2026-11-11.md).
+# Not the design of docs/model.md; results from it are labelled preliminary.
+#
+# `world` is read by Loom (loom.config). `study` is read by
+# loom.experiments.runner and loom.experiments.grid. The reserve of the lane
+# is overridden per cell.
+
+world:
+  simulation:
+    decision_dt: 1/15          # s
+    physics_dt: 1/240          # s
+    check_invariants: false
+    detect_overlaps: true
+
+  aircraft:                    # cargo multirotor profile (homogeneous fleet)
+    radius: 2.08               # m, half the diagonal of a 2.80 m x 3.09 m footprint
+    v_max: 20.0                # m/s
+    a_max: &a_max 5.6618720173484425   # m/s^2 = g * tan(30 deg bank)
+    b_max: *a_max              # m/s^2, planning deceleration
+    j_max: 20.0                # m/s^3
+    t_react: 1.0               # s
+    pilot: compliant
+
+  corridors:
+    main:
+      origin: [0.0, 0.0, 0.0]
+      destination: [500.0, 0.0, 0.0]
+      lanes:
+        - width: 10.0              # m, above twice the 4.17 m diameter
+          min_speed: 5.0           # m/s
+          capacity_reserved: 0.2   # overridden per cell
+
+study:
+  corridor: main
+  crossing:
+    at: 0.5                    # crossing at x = 250 m
+    distance: 75.0             # m from the axis to A and B (beyond perception)
+  # Two traversals at R = 0 take 195 s on 500 m.
+  warmup_s: 200.0
+  horizon_s: 3600.0
+  segment_s: 600.0             # simulated seconds per segment and checkpoint
+  log_every_s: 60.0
+  checkpoints_kept: 2
+  logger: [stdout, csv]
+  precision: null              # e.g. {relative: 0.02, batch_s: 300}
+  grid:
+    reserves: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+    duty_cycles: [0.01, 0.02, 0.05, 0.1, 0.2, 0.3]
+    speeds: [2.5, 5.0, 7.5, 10.0, 12.5, 15.0, 17.5, 20.0]
+    seeds: [0, 1, 2]

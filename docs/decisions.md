@@ -316,3 +316,14 @@ Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, t
   - (+) A neighbor at c = d_safe − 10⁻⁹ m and one at d_safe + 10⁻⁹ m give commands that differ by less than 10⁻⁹ m/s².
   - (−) The earlier kernel: the same two positions differ by 2.83 m/s².
 
+### D-19. Experiment toolset inside Loom (`loom.experiments`); Heddle retired
+- **Decision.** The experiment toolset is the subpackage `src/loom/experiments/` (seeds, processes, measures, sinks, checkpoint, callbacks, runner, grid); concrete studies live in `experiments/<study>/`. The core never imports `loom.experiments` and holds no randomness; `tests/test_layers.py` enforces both. Heddle, planned as a separate package between SkyWeaver and Loom, is retired; SkyWeaver calls the Loom API directly. Heavy dependencies are optional extras (`experiments`: joblib, pandas, pyarrow; `tensorboard`: tensorboardX).
+- **For (+).** One package and one test suite; the rule "Loom executes and measures, the experiment decides" is a module dependency rule, which holds inside one package (Layers pattern, Buschmann et al., 1996). Heddle had no code and no consumer other than this study.
+- **Against (−).** Loom's scope widens from simulator to simulator plus experiment toolset; `architecture.md` §1.1 ("experiment repositories import Loom") is superseded for studies.
+- **Rejected.** A separate Heddle package now (no second consumer); keeping studies in `examples/` (examples are verification and demos).
+- **Examples.** (+) `loom.experiments.runner.Run(study, cell, root).execute()` resumes an interrupted cell from its checkpoint with identical results. (−) A module of `src/loom/models` importing `loom.experiments.seeds` fails `tests/test_layers.py`.
+
+### D-20. Lane of the crossing study: 5000 m × 10 m
+- **Decision.** The crossing study uses a lane of 5000 m and 10 m (`docs/model.md` §3.2): the length follows the range of the cargo multirotor (about 16 km at full payload), the width is a round value above twice the 4.17 m diameter. A 500 m variant (`study_500m.yaml`) serves pipeline checks and preliminary curves while the Python core is too slow for the full lane (`docs/analysis/performance_2026-11-11.md`).
+- **Consequence.** With w = 10 m the critical speed exceeds the intruder's maximum (20 m/s) for R ≤ 0.4.
+
