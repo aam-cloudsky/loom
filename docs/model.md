@@ -137,53 +137,68 @@ The null result is that the confidence sets of R*(D, v_int) and R*(0) overlap fo
 
 #### 3.2. Scenario
 
-One lane of length L = 500 m and width w = 50 m, with v_min = 5 m/s, aircraft of radius r = 2.08 m, reaction time t_r = 1 s and planning deceleration b = 5.66 m/s², so B = 54.16 m. Demand is saturated: the queue at the origin is never empty, and admission (Section 2.1.4) is the only constraint on entry. The crossing path is orthogonal to the axis at x = 250 m, with A and B 75 m from the axis on either side, beyond the perception distance of an aircraft on the axis.
+The lane has length L = 5000 m and width w = 10 m. The length matches the range of the cargo multirotor the aircraft profile follows (about 16 km with full payload), which leaves margin for a return. The width is a round value above twice the aircraft diameter: the radius r = 2.08 m is half the diagonal of a 2.80 m by 3.09 m footprint, so the diameter is 4.17 m. The other parameters are v_min = 5 m/s, v_max = 20 m/s, reaction time t_r = 1 s and planning deceleration b = 5.66 m/s², so the blocking length is B = 14.16 m and the perception distance d_safe = 55.32 m. Demand is saturated: the queue at the origin is never empty, and admission (Section 2.1.4) is the only constraint on entry. The crossing path is orthogonal to the axis at x = 2500 m, with A and B 75 m from the axis on either side, beyond the perception distance of an aircraft on the axis.
+
+The reserve sets the operating point of the lane:
+
+| R | 0 | 0.1 | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 | 0.8 | 0.9 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| N_av | 439 | 395 | 351 | 307 | 263 | 219 | 175 | 131 | 87 | 43 |
+| v_op (m/s) | 5.01 | 5.66 | 6.43 | 7.35 | 8.49 | 9.94 | 11.90 | 14.76 | 19.55 | 20.00 |
+| nominal latency L / v_op (s) | 998 | 883 | 777 | 680 | 589 | 503 | 420 | 339 | 256 | 250 |
+| design flow (per hour) | 1584 | 1611 | 1625 | 1625 | 1607 | 1568 | 1500 | 1392 | 1225 | 619 |
+| critical speed v_c (m/s) | 27.8 | 26.2 | 24.5 | 22.8 | 21.0 | 19.0 | 16.9 | 14.5 | 11.8 | 11.6 |
+
+With Δ = d_safe + r − w/2 = 52.40 m, the critical speed exceeds the intruder's maximum speed of 20 m/s for R ≤ 0.4: by the estimate of Section 2.3, at low reserves no intruder outruns the reaction of the compliant aircraft.
 
 #### 3.3. Factors
 
 | Factor | Role | Levels |
 |---|---|---|
 | R, capacity reserve | lane policy | 0, 0.1, ..., 0.9 |
-| D, mean distance between intruders | intensity of the disturbance | no intruder; 5416, 2708, 1083, 542, 271 and 181 m (d = 0.01, 0.02, 0.05, 0.1, 0.2, 0.3) |
+| D, mean distance between intruders | intensity of the disturbance | no intruder; 1416, 708, 283, 142, 71 and 47 m (d = 0.01, 0.02, 0.05, 0.1, 0.2, 0.3) |
 | v_int, intruder speed | nature of the disturbance | 2.5 to 20 m/s in steps of 2.5 m/s |
 | seed | replication | 3 per cell |
 
-The cells without intruders do not depend on v_int, so the grid has 10 × (1 + 6 × 8) × 3 = 1470 runs. After this pass, R is refined in steps of 0.02 around each maximum of throughput, the undisturbed cells included.
+The cells without intruders depend neither on v_int nor on the seed, so the grid has 10 × (1 + 6 × 8 × 3) = 1450 runs. After this pass, R is refined in steps of 0.02 around each maximum of throughput, the undisturbed cells included.
 
 #### 3.4. Procedure per Run
 
 1. Build the lane with reserve R; N_av and v_op follow from Section 2.1.3.
-2. Warm up for 200 s with saturated demand and no intruders. This exceeds two traversals of the lane at the slowest operating speed (500 m at 5.14 m/s takes 97 s).
-3. Run for a horizon T = max(1 h, 30 / f), with f = v_int / D, so that every disturbed cell holds at least 30 intrusions on average.
+2. Warm up with saturated demand and no intruders. The length of the warm-up is not fixed in advance: pilot runs determine it (below).
+3. Run until a stopping criterion holds: a horizon long enough for every disturbed cell to hold at least 30 intrusions on average, or a target precision of the throughput estimate.
 4. Draw the intruder arrival times from the run's seed, outside the simulator. The simulator is deterministic given its inputs, so the seed and the configuration reproduce the run.
 5. Record the data of Section 3.5 from the end of the warm-up.
 
+**Pilot runs.** Without intruders a run is deterministic, so one long run per R suffices. Its series of throughput and occupancy show when the transient from the empty lane ends (at least two traversals of the lane, 1995 s at R = 0) and how much throughput varies from window to window. The warm-up and the horizon for a target precision follow from these series [9].
+
+**Durability.** Every run writes its data in segments while it proceeds and saves a checkpoint of the whole state at the end of each segment. An interrupted run resumes from its last checkpoint, and the resumed run is identical to an uninterrupted one.
+
 #### 3.5. Recorded Data
 
-- **Per aircraft:** admission time, lane entry time, lane exit time, and whether its reference fell below v_min behind an intruder.
+- **Per aircraft:** admission time, lane entry time, lane exit time, whether its reference fell below v_min behind an intruder, the mean and maximum distance to its reference, and the maximum lateral offset from the axis.
 - **Per intruder:** appearance at A, lane entry, lane exit and removal at B.
 - **Per safety event:** onset time, kind (collision or loss of separation), the two aircraft, the clearance, the position, the class (involving an intruder, between two compliant aircraft, or between two intruders) and the location (at the crossing or elsewhere along the lane).
-- **Per run:** the configuration, the factor levels, the seed, the warm-up, the horizon and the measured blocked fraction p.
+- **Per run:** the configuration, the factor levels, the seed, the warm-up, the horizon, the stopping reason and the measured blocked fraction p.
 
 #### 3.6. Measures
+
+**Primary.**
 
 1. **Throughput** Q̄: deliveries per hour after the warm-up.
 2. **Latency** T_lane: for each aircraft admitted after the warm-up, the time from lane entry to lane exit. It is reported as mean and 95th percentile, separately for aircraft that braked behind an intruder and for the others. Throughput and latency are linked by Little's law, Q = N / T_lane, with N the mean number of aircraft in the lane; latency adds the distribution over aircraft. Under saturated demand the queue at the origin grows without bound, so the departure delay is not a measure.
 3. **Collisions:** onsets of body overlap, reported with the onsets of loss of separation, the precursor of a collision. A loss of separation is counted at the separation minimum c_min, with contact and slot(v_min) − 2r as sensitivity thresholds. Both counts are split by class: events involving an intruder are the direct effect, and events between two compliant aircraft are the effect of the cascade.
 
-The measured blocked fraction p is a control: it is the input of the queueing reference.
+**Control.** The measured blocked fraction p, the input of the queueing reference.
+
+**Secondary.**
+
+1. **Tracking error:** the distance between each aircraft and its reference particle, the direct measure of compliance (Section 2.1).
+2. **Lane containment:** the time each aircraft's body spends outside the lane volume and its maximum lateral offset. It tests the assumption that compliant aircraft stay inside a lane of 10 m.
 
 #### 3.7. Analysis
 
-Each cell reports Q̄ with a 95 % confidence interval by the method of batch means [9]: the horizon after the warm-up is split into at least 10 batches, each holding at least three intrusions on average, and the batch throughputs are treated as approximately independent. The variance within seeds and between seeds is reported separately. R*(D, v_int) is the reserve of maximum Q̄ for each disturbance, reported with the set of reserves whose intervals overlap the maximum.
-
-The results are presented in five figures:
-
-1. Q̄ against R, one curve per D, for each v_int, with the reference Q₀(R)·(1 − p) dashed;
-2. R*(D, v_int) against D, one curve per v_int, with R*(0) as reference;
-3. Q̄ against the mean T_lane, one point per R, one curve per D: the trade-off frontier;
-4. collisions and losses of separation against R, one curve per v_int;
-5. the measured critical speed against R, with the estimate v_c of Section 2.3.
+The analysis of the results is defined after the pilot runs: the estimator of each measure, the confidence intervals and the figures.
 
 
 ## References
