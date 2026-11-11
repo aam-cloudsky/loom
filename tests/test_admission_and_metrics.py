@@ -463,3 +463,89 @@ def test_close_pairs_threshold_is_strict() -> None:
     _, _, above = close_pairs([first, second], 10.0 + 1e-9)
     assert at.size == 0
     assert above.size == 1
+
+
+# --- C4: safety event records and running statistics ------------------------
+
+
+def test_one_airspace_event_per_onset_with_ids_and_midpoint() -> None:
+    from loom.metrics import SafetyEvent
+
+    sim = simulation()
+    obstacle = aircraft("obstacle", vec(100.0, 3.0), pilot=NullPilot())
+    activate(sim.registry, obstacle, Position(vec(100.0, 3.0)), Velocity(vec(0.0)))
+    plane = aircraft("plane", vec(95.0), pilot=NullPilot())
+    activate(sim.registry, plane, Position(vec(95.0)), Velocity(vec(0.0)))
+    recorder = TrafficRecorder(sim)
+    recorder.on_interval(sim)
+    recorder.on_interval(sim)  # the breach persists: still one onset
+    airspace = [e for e in recorder.events if e.kind == "airspace_loss"]
+    assert len(airspace) == 1
+    event = airspace[0]
+    assert isinstance(event, SafetyEvent)
+    assert (event.first, event.second) == ("obstacle", "plane")
+    assert event.position == (97.5, 1.5, 0.0)
+    assert event.value == pytest.approx(np.hypot(5.0, 3.0) - 2 * 2.08)
+    assert recorder.airspace_loss_events == 1
+    assert recorder.airspace_losses_of_separation == 2  # pair-samples
+
+
+def test_collision_onset_recorded_once() -> None:
+    sim = simulation()
+    first = aircraft("a", pilot=NullPilot())
+    second = aircraft("b", pilot=NullPilot())
+    activate(sim.registry, first, Position(vec(100.0)), Velocity(vec(0.0)))
+    activate(sim.registry, second, Position(vec(103.0)), Velocity(vec(0.0)))
+    recorder = TrafficRecorder(sim)
+    for _ in range(3):
+        recorder.on_interval(sim)
+    kinds = sorted(e.kind for e in recorder.events)
+    assert kinds == ["airspace_loss", "collision"]
+    assert recorder.collision_events == 1
+    assert recorder.collisions == 3  # pair-samples, as before
+
+
+def test_formation_event_matches_the_count() -> None:
+    sim = simulation()
+    leader, follower = aircraft("lead"), aircraft("follow")
+    start_mission(sim.registry, sim.missions, leader, sim.corridors[0], 105.0, 10.0)
+    mission = start_mission(
+        sim.registry, sim.missions, follower, sim.corridors[0], 50.0, 10.0
+    )
+    follower.position = Position(vec(100.0))
+    mission.reference.position = Position(vec(100.0))
+    recorder = TrafficRecorder(sim)
+    recorder.on_interval(sim)
+    formation = [e for e in recorder.events if e.kind == "formation_loss"]
+    assert [(e.first, e.second, e.value) for e in formation] == [
+        ("follow", "lead", 5.0)
+    ]
+    assert recorder.formation_loss_events == 1
+
+
+def test_running_stat_matches_numpy() -> None:
+    from loom.metrics import RunningStat
+
+    values = np.random.default_rng(3).uniform(0.0, 20.0, 10_000)
+    stat = RunningStat()
+    for value in values:
+        stat.add(float(value))
+    assert stat.count == values.size
+    assert stat.mean == pytest.approx(float(np.mean(values)), rel=1e-12)
+    assert stat.variance == pytest.approx(float(np.var(values, ddof=1)), rel=1e-10)
+    assert stat.maximum == float(values.max())
+
+
+def test_recorder_memory_does_not_grow_with_samples() -> None:
+    sim = simulation()
+    plane = aircraft("p")
+    start_mission(sim.registry, sim.missions, plane, sim.corridors[0], 100.0)
+    recorder = TrafficRecorder(sim)
+    for _ in range(5000):
+        recorder.on_interval(sim)
+    sizes = {
+        name: len(value)
+        for name, value in vars(recorder).items()
+        if isinstance(value, (list, dict, set))
+    }
+    assert max(sizes.values()) <= 1

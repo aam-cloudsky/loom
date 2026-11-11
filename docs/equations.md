@@ -203,6 +203,8 @@ Further rules:
   - *Negative example:* the earlier definition, which counted only consecutive missions of one corridor. A cooperative aircraft 1 m from a non-cooperative one gave zero losses (second external review, point 3).
 - **mean travel speed:** Σ (L − s_first) / Σ (t_removed − t_first), from the mission's first sample to its removal boundary; the distance is to the arrival line, not the path flown;
 - entry and completion times are stamped at the decision boundary where the mission starts or is removed.
+- **records** (2026-11-11): every onset is also appended to `TrafficRecorder.events` as a `SafetyEvent(time, kind, first, second, value, position)`, kind `collision`, `airspace_loss` or `formation_loss`, with the clearance (or the formation gap) and the midpoint of the two centres; `collision_events` counts collision onsets. Mean speed and occupancy are running statistics (`RunningStat`, Welford), so the recorder's memory does not grow with the number of samples; the summary keys are unchanged and the means equal the earlier `np.mean` up to rounding in the last bits;
+- **cost:** the airspace and collision pairs come from `close_pairs` and the minimum from `minimum_clearance` (k-d tree, O(N log N + k) per sample), equal to the all-pairs computation.
 
 **Analytical baselines used in M3:** N_max, N_av, s, v_op; the design flow 3600·v_op/s; the flow peak 3600·v\*/slot(v\*) with v\* = max(√(4rb), v_min).
 
