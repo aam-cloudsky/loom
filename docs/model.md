@@ -176,8 +176,8 @@ The cells without intruders depend neither on v_int nor on the seed, so the grid
 
 #### 3.5. Recorded Data
 
-- **Per aircraft:** admission time, lane entry time, lane exit time, whether its reference fell below v_min behind an intruder, the mean and maximum distance to its reference, and the maximum lateral offset from the axis.
-- **Per intruder:** appearance at A, lane entry, lane exit and removal at B.
+- **Per aircraft:** lane entry time (an admitted aircraft enters at once, so it is also the admission time), lane exit time, whether its reference fell below v_min behind the crossing between an intruder's lane entry and 120 s after its lane exit (braked behind an intruder), the mean and maximum distance to its reference, and the maximum lateral offset from the axis.
+- **Per intruder:** appearance at A, lane entry, lane exit and removal at B, the recovery time of the flow at the crossing after it, and the number of aircraft that braked behind it.
 - **Per safety event:** onset time, kind (collision or loss of separation), the two aircraft, the clearance, the position, the class (involving an intruder, between two compliant aircraft, or between two intruders) and the location (at the crossing or elsewhere along the lane).
 - **Per run:** the configuration, the factor levels, the seed, the warm-up, the horizon, the stopping reason and the measured blocked fraction p.
 
@@ -187,7 +187,7 @@ The cells without intruders depend neither on v_int nor on the seed, so the grid
 
 1. **Throughput** Q̄: deliveries per hour after the warm-up.
 2. **Latency** T_lane: for each aircraft admitted after the warm-up, the time from lane entry to lane exit. It is reported as mean and 95th percentile, separately for aircraft that braked behind an intruder and for the others. Throughput and latency are linked by Little's law, Q = N / T_lane, with N the mean number of aircraft in the lane; latency adds the distribution over aircraft. Under saturated demand the queue at the origin grows without bound, so the departure delay is not a measure.
-3. **Collisions:** onsets of body overlap, reported with the onsets of loss of separation, the precursor of a collision. A loss of separation is counted at the separation minimum c_min, with contact and slot(v_min) − 2r as sensitivity thresholds. Both counts are split by class: events involving an intruder are the direct effect, and events between two compliant aircraft are the effect of the cascade.
+3. **Collisions:** onsets of body overlap, reported with the onsets of loss of separation, the precursor of a collision. A loss of separation is counted at the separation minimum c_min, with contact and slot(v_min) − 2r as sensitivity thresholds. Both counts are split by class: events involving an intruder are the direct effect, and events between two compliant aircraft are the effect of the cascade. Two intruders born less than 2r / v_int apart overlap from birth (Poisson arrivals allow it); their events form a third class, reported apart and excluded from the totals of the study.
 
 **Control.** The measured blocked fraction p, the input of the queueing reference.
 

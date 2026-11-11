@@ -45,6 +45,11 @@ def main() -> int:
 
     grid = sub.add_parser("grid", help="every cell of the study grid")
     grid.add_argument("--jobs", type=int, default=1)
+    grid.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="build every cell (world, processes, measures) without running it",
+    )
 
     args = parser.parse_args()
     study = load_study(Path(args.study))
@@ -68,6 +73,13 @@ def main() -> int:
         # Pilot runs measure the transient from the empty lane: no warm-up.
         cells = [Cell(float(r), warmup=0.0, horizon=args.horizon) for r in reserves]
         run_grid(study, runs / "pilot", jobs=args.jobs, only=cells)
+    elif args.dry_run:
+        from loom.experiments.grid import cells
+
+        todo = cells(study)
+        for cell in todo:
+            Run(study, cell, runs / "dry-run", logger_formats=["csv"])
+        print(f"{len(todo)} cells built")
     else:
         run_grid(study, runs, jobs=args.jobs)
     return 0

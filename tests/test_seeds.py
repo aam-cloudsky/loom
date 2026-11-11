@@ -39,4 +39,4 @@ def test_state_round_trip_continues_exactly() -> None:
 
 def test_stream_key_is_stable() -> None:
     # Pinned: a change would silently change every recorded run.
-    assert stream_key("intruders") == 0x13a46ca322b72dcf
+    assert stream_key("intruders") == 0x13A46CA322B72DCF

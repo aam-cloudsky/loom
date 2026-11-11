@@ -122,3 +122,44 @@ def test_recovery_rule_on_synthetic_headways() -> None:
     assert recovered == pytest.approx(40.0 - 25.0)
     assert recovery_time(steady + gap, 19.0, 25.0) is None  # never recovers
     assert recovery_time([0.0, 2.0], 19.0, 25.0) is None  # no reference headways
+
+
+def test_recovery_reference_uses_the_last_k_headways_before_entry() -> None:
+    # Headways 4 s long ago, then five headways of 2 s before the entry.
+    early = [0.0, 4.0, 8.0, 12.0]
+    recent = [14.0, 16.0, 18.0, 20.0, 22.0]
+    after = [40.0 + 2.0 * k for k in range(8)]
+    recovered = recovery_time(early + recent + after, lane_entry=23.0, lane_exit=30.0)
+    # Reference 2 s (not the 4 s of the early part): recovery at t = 50.
+    assert recovered == pytest.approx(50.0 - 30.0)
+
+
+def test_threshold_is_strict() -> None:
+    w, sim, corridors, _lane, _crossing, _intruders, measures = build()
+    a, b = loom.make_aircraft(w, "a"), loom.make_aircraft(w, "b")
+    loom.start_mission(sim.registry, sim.missions, a, corridors["main"], 300.0)
+    mission = loom.start_mission(
+        sim.registry, sim.missions, b, corridors["main"], 330.0
+    )
+    assert measures.on_interval(sim) is None
+    floor = measures.thresholds["floor"]
+    gap = floor + 2 * 2.08  # clearance exactly at the floor threshold
+    b.position = loom.Position(np.array([300.0 + gap, 0.0, 0.0]))
+    mission.reference.position = loom.Position(np.array([300.0 + gap, 0.0, 0.0]))
+    measures.drain()
+    measures.on_interval(sim)
+    kinds = {e["kind"] for e in measures.drain()["events"]}
+    assert "floor" not in kinds
+
+
+def test_intrusion_rows_count_affected_aircraft() -> None:
+    w, sim, corridors, _lane, _crossing, intruders, measures = build()
+    plane = loom.make_aircraft(w, "p")
+    mission = loom.start_mission(
+        sim.registry, sim.missions, plane, corridors["main"], 900.0
+    )
+    intruders.records.append(IntruderRecord("intruder-x", -10.0, -5.0, 0.0))
+    mission.reference.velocity = loom.Velocity(np.array([1.0, 0.0, 0.0]))
+    measures.on_interval(sim)
+    rows = measures.intrusion_rows(end=sim.time)
+    assert [(r["intruder"], r["affected"]) for r in rows] == [("intruder-x", 1)]

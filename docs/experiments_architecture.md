@@ -1,6 +1,6 @@
 # Loom: Experiment Architecture
 
-**Status:** draft for review (2026-11-11). Nothing described here is implemented yet. It complements `architecture.md`, which covers the simulation core, and `model.md` Section 3, which defines the experiment this layer must run.
+**Status:** implemented (2026-11-11, slices D1 to D7 and E1), pending Davi's review. It complements `architecture.md`, which covers the simulation core, and `model.md` Section 3, which defines the experiment this layer runs.
 
 ## 1. Purpose
 
@@ -36,7 +36,7 @@ examples/                 verification experiments and demos (X1, X2, X3, M3), u
 
 | Capability | Why | Form |
 |---|---|---|
-| State save and restore | checkpoint and resume (requirement 4) | `Simulation.state()` returns a serializable value; `Simulation.from_state(...)` rebuilds a simulation that continues identically |
+| State save and restore | checkpoint and resume (requirement 4) | `loom.snapshot(*objects)` and `loom.restore(data)` (pickle) save a simulation together with the objects sharing references with it; `Simulation.state()` and `Simulation.from_state()` for a simulation alone |
 | Observation hook per decision interval | measures and sinks observe without changing the loop | the experiment calls `step(decision_dt)` and then its observers, in a fixed order |
 | Efficient pair search | safety measures on long lanes (requirement 6) | pairs closer than a threshold through `scipy.spatial.cKDTree.query_pairs`, nearest neighbor for the global minimum clearance; counts identical to the all-pairs version (golden masters unchanged) |
 | Per-aircraft read access | latency, tracking error, containment | lane entry and exit times, aircraft position, reference position, lateral offset from the axis |
@@ -68,22 +68,22 @@ Read-only observers, called after each decision interval.
 | Blocked fraction p | control | union of intervals with an intruder inside the lane |
 | Tracking error | secondary | distance from aircraft to its reference: running mean and maximum per aircraft |
 | Lane containment | secondary | time with the body outside the lane volume, maximum lateral offset |
-| Recovery and affected aircraft | secondary | per intrusion: T_recovery, N_affected, N_surprised, N_near |
+| Recovery and affected aircraft | secondary | per intrusion: T_recovery and the number of aircraft that braked behind it (N_surprised and N_near are not implemented) |
 
-Running statistics (Welford) keep memory constant over long runs.
+Per-aircraft state is released at completion and rows are drained to the table store at every segment. The latencies (for the 95th percentile), the detector passages and the intruder records grow by one number per completed aircraft or intrusion.
 
 ### 4.4 Sinks (`sinks.py`)
 
 Two kinds of output, two interfaces:
 
-- **Scalar logger.** Key-value scalars per step (throughput in the last window, occupancy, live intruders, wall time). Writers are pluggable: terminal, CSV, JSON, TensorBoard. The design is the Stable-Baselines3 logger (`KVWriter`, `configure(folder, formats)`), already adapted with its MIT license in the wildfire_pyro project; Strategy pattern for the writers, Composite for several at once (Gamma et al., 1994).
-- **Table store.** One table per record kind: `aircraft`, `intruders`, `events`. A `TableStore` protocol with a CSV implementation first and Parquet behind the same interface later, the design of Reed's `RecordingStore`. Rows are buffered and written once per segment, with flush and fsync at the segment boundary.
+- **Scalar logger.** Key-value scalars every `log_every_s` simulated seconds: time, occupancy, live intruders, completions and throughput since the warm-up. Writers are pluggable: terminal, CSV, JSON, TensorBoard. The design is the Stable-Baselines3 logger (`KVWriter`, `configure(folder, formats)`), already adapted with its MIT license in the wildfire_pyro project; Strategy pattern for the writers, Composite for several at once (Gamma et al., 1994).
+- **Table store.** One table per record kind: `aircraft`, `events`, `passages` (detector at the crossing), and `intruders` (written at the end of the run). A `TableStore` protocol with a CSV implementation first and Parquet behind the same interface later, the design of Reed's `RecordingStore`. Rows are buffered and written once per segment, with flush and fsync at the segment boundary.
 
 ### 4.5 Checkpoints and resumption (`checkpoint.py`)
 
 - Every N simulated seconds the runner writes a checkpoint: simulation state, generator states, process and measure states, logger step, segment index (Memento pattern, Gamma et al., 1994).
 - The write is atomic: temporary file, fsync, rename.
-- Each checkpoint closes one segment of every table (`part-0007.csv`). On resume, the runner loads the last checkpoint and deletes segments written after it.
+- Each checkpoint closes one segment of every table (`part-00007.csv`). On resume, the runner loads the last checkpoint and deletes segments written after it.
 - Guarantee, enforced by a test: one run of 2 h equals a run of 1 h, checkpoint, resume and 1 h more, bit for bit.
 
 ### 4.6 Callbacks and stopping (`callbacks.py`)
@@ -107,18 +107,20 @@ Warm-up and horizon are determined from data, not fixed in advance:
 ## 5. Run folder
 
 ```
-experiments/x5_reserve/runs/<cell-id>/
+experiments/reserve_under_crossings/runs/<cell-id>_<study-hash>/
 ├── manifest.json
 ├── progress.csv                 scalar logger, CSV writer
 ├── tb/                          scalar logger, TensorBoard writer (optional)
-├── checkpoints/ckpt-0007.pkl    last checkpoints only
+├── summary.json                 measures of the run
+├── checkpoints/ckpt-00007.pkl   last checkpoints only
 └── tables/
-    ├── aircraft/part-0001.csv ...
-    ├── intruders/part-0001.csv ...
-    └── events/part-0001.csv ...
+    ├── aircraft/part-00001.csv ...
+    ├── events/part-00001.csv ...
+    ├── passages/part-00001.csv ...
+    └── intruders/part-NNNNN.csv  (last segment)
 ```
 
-The cell id is a hash of the overrides, so a cell has one folder and a rerun finds it.
+The folder name joins the cell id (factor levels and a hash of them) and a hash of the study file without its grid and logger sections, so a cell of another configuration (the 500 m variant, say) never reuses a folder, and a checkpoint written for another configuration is refused on resume.
 
 ## 6. Performance path
 
@@ -129,6 +131,6 @@ The cell id is a hash of the overrides, so a cell has one folder and a rerun fin
 
 ## 7. Open points
 
-- Checkpoint format: `pickle` (simple, Python only) or an explicit state schema (portable, needed for a Rust port).
-- Checkpoint and segment period.
+- Checkpoint format: `pickle` chosen by default; an explicit state schema remains the option for a Rust port.
+- Checkpoint and segment period: 600 simulated seconds by default (`segment_s`).
 - Whether verification examples (X1, X2, X3, M3) move to `experiments/` or stay in `examples/`.

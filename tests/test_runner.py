@@ -111,6 +111,8 @@ def test_manifest_and_complete_cells_are_not_rerun(tmp_path: Path) -> None:
         "passages",
         "intruders",
     }
+    hashes = manifest["table_hashes"]
+    assert len(set(hashes.values())) == len(hashes)  # one hash per table content
     assert summary["stop_reason"] == "horizon"
     assert summary["intrusions"] > 0
     assert 0.0 < summary["blocked_fraction"] < 1.0
@@ -174,3 +176,164 @@ def test_run_grid_skips_complete_cells(tmp_path: Path) -> None:
     stamps = {p: p.stat().st_mtime for p in tmp_path.glob("*/manifest.json")}
     run_grid(small, tmp_path, jobs=1)
     assert {p: p.stat().st_mtime for p in tmp_path.glob("*/manifest.json")} == stamps
+
+
+# --- verification follow-up: resume between checkpoints, study identity ------
+
+
+def tables(run: Run) -> dict[str, list[dict[str, str]]]:
+    folder = run.folder / "tables"
+    return {p.name: run.store.read(p.name) for p in sorted(folder.iterdir())}
+
+
+def test_crash_between_checkpoints_resumes_identically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    straight = Run(study(), CELL, tmp_path / "a")
+    straight.execute()
+
+    original = Checkpointer.save
+    calls = {"n": 0}
+
+    def crash_on_third(self: Checkpointer, index: int, *objects: Any) -> Path:
+        calls["n"] += 1
+        if calls["n"] == 3:  # segment 3 is on disk, its checkpoint is not
+            raise KeyboardInterrupt
+        return original(self, index, *objects)
+
+    monkeypatch.setattr(Checkpointer, "save", crash_on_third)
+    crashed = Run(study(), CELL, tmp_path / "b")
+    with pytest.raises(KeyboardInterrupt):
+        crashed.execute()
+    assert (crashed.folder / "tables" / "passages" / "part-00003.csv").exists() or any(
+        (crashed.folder / "tables").glob("*/part-00003.csv")
+    )
+    monkeypatch.setattr(Checkpointer, "save", original)
+
+    resumed = Run(study(), CELL, tmp_path / "b")
+    resumed.execute()
+    assert resumed.resumed_from == 2
+    assert tables(resumed) == tables(straight)
+    assert outputs(resumed.folder) == outputs(straight.folder)
+    straight_progress = (straight.folder / "progress.csv").read_text()
+    assert (resumed.folder / "progress.csv").read_text() == straight_progress
+
+
+def test_simulated_time_is_warmup_plus_horizon(tmp_path: Path) -> None:
+    summary = Run(study(), CELL, tmp_path).execute()
+    assert summary["simulated_s"] == pytest.approx(CELL.warmup + CELL.horizon, abs=1e-6)
+
+
+def test_study_change_gives_another_folder_and_guards_resume(tmp_path: Path) -> None:
+    from loom.experiments.runner import study_hash
+
+    other = study()
+    other["world"]["corridors"]["main"]["destination"] = [400.0, 0.0, 0.0]
+    first, second = Run(study(), CELL, tmp_path), Run(other, CELL, tmp_path)
+    assert first.folder != second.folder
+    logger_only = study()
+    logger_only["study"]["logger"] = ["json"]
+    assert study_hash(logger_only) == study_hash(study())
+
+    first.checkpoints.save(1, "not-this-study", None)
+    with pytest.raises(ValueError, match="another study"):
+        Run(study(), CELL, tmp_path).execute()
+
+
+def test_callback_order_and_first_reason_wins() -> None:
+    from loom.experiments.callbacks import CallbackList
+
+    log: list[str] = []
+
+    class Named(Callback):
+        def __init__(self, name: str, reason: str | None) -> None:
+            self.name, self.reason = name, reason
+
+        def on_run_start(self, run: Run) -> None:
+            log.append(f"start-{self.name}")
+
+        def on_interval(self, run: Run) -> str | None:
+            log.append(f"interval-{self.name}")
+            return self.reason
+
+        def on_checkpoint(self, run: Run) -> None:
+            log.append(f"checkpoint-{self.name}")
+
+        def on_run_end(self, run: Run) -> None:
+            log.append(f"end-{self.name}")
+
+    callbacks = CallbackList(
+        [Named("a", None), Named("b", "first"), Named("c", "late")]
+    )
+    callbacks.on_run_start(None)  # type: ignore[arg-type]
+    assert callbacks.on_interval(None) == "first"  # type: ignore[arg-type]
+    callbacks.on_checkpoint(None)  # type: ignore[arg-type]
+    callbacks.on_run_end(None)  # type: ignore[arg-type]
+    assert log == [
+        "start-a", "start-b", "start-c",
+        "interval-a", "interval-b", "interval-c",
+        "checkpoint-a", "checkpoint-b", "checkpoint-c",
+        "end-a", "end-b", "end-c",
+    ]  # fmt: skip
+
+
+class FakeRun:
+    """The attributes the stopping criteria read."""
+
+    def __init__(self, warmup: float) -> None:
+        from types import SimpleNamespace
+
+        self.cell = SimpleNamespace(warmup=warmup)
+        self.sim = SimpleNamespace(time=0.0)
+        self.measures = SimpleNamespace(completions=0)
+
+
+def test_precision_stop_on_a_synthetic_series() -> None:
+    run = FakeRun(warmup=100.0)
+    stop = PrecisionStop(relative=0.05, batch_s=60.0, min_batches=20)
+    reasons = []
+    dt = 1.0
+    while run.sim.time < 100.0 + 60.0 * 40:
+        run.sim.time += dt
+        if run.sim.time > 100.0 and int(run.sim.time) % 3 == 0:
+            run.measures.completions += 1  # 20 per batch, no noise
+        reasons.append(stop.on_interval(run))  # type: ignore[arg-type]
+        if reasons[-1]:
+            break
+    assert reasons[-1] == "precision"
+    assert len(stop.counts) == 20
+    assert all(count == 20 for count in stop.counts)
+
+
+def test_precision_stop_waits_for_precision() -> None:
+    run = FakeRun(warmup=0.0)
+    stop = PrecisionStop(relative=0.01, batch_s=10.0, min_batches=5)
+    counts = [5, 30, 2, 40, 1, 25, 3]
+    for batch, count in enumerate(counts, start=1):
+        run.measures.completions += count
+        run.sim.time = 10.0 * batch + 0.5
+        assert stop.on_interval(run) is None  # type: ignore[arg-type]
+
+
+def test_horizon_stop_counts_from_the_warmup() -> None:
+    from loom.experiments.callbacks import HorizonStop
+
+    run = FakeRun(warmup=100.0)
+    stop = HorizonStop(50.0)
+    run.sim.time = 149.0
+    assert stop.on_interval(run) is None  # type: ignore[arg-type]
+    run.sim.time = 150.0
+    assert stop.on_interval(run) == "horizon"  # type: ignore[arg-type]
+
+
+def test_wall_clock_stop_resets_at_run_start() -> None:
+    import time as clock
+
+    from loom.experiments.callbacks import WallClockStop
+
+    stop = WallClockStop(0.05)
+    clock.sleep(0.06)
+    stop.on_run_start(None)  # type: ignore[arg-type]
+    assert stop.on_interval(None) is None  # type: ignore[arg-type]
+    clock.sleep(0.06)
+    assert stop.on_interval(None) == "wall_clock"  # type: ignore[arg-type]

@@ -149,3 +149,30 @@ def test_blocked_fraction_union_of_overlapping_intervals() -> None:
     assert intruders.blocked_fraction(0.0, 10.0) == pytest.approx(0.4)
     assert intruders.blocked_fraction(2.5, 6.5) == pytest.approx(2.0 / 4.0)
     assert np.isfinite(intruders.blocked_fraction(0.0, 1.0))
+
+
+def test_recorded_lane_times_match_the_observed_occupancy() -> None:
+    _, sim, corridors, _, intruders = setup(length=600.0, speed=7.5, spacing=1e9)
+    crossing = loom.Crossing(corridors["main"].lanes[0], at=0.5, distance=75.0)
+    intruders.crossing = crossing
+    intruders._next_birth = 1.03  # between two boundaries
+    lane = corridors["main"].lanes[0]
+    inside: list[float] = []
+    positions: dict[float, np.ndarray] = {}
+
+    def observe(s: loom.Simulation) -> None:
+        for plane in s.registry.active():
+            positions.setdefault(s.time, plane.position.copy())
+            if loom.occupies(lane, plane):
+                inside.append(s.time)
+
+    loom.run(sim, 30.0, dispatch=intruders, on_interval=observe)
+    record = intruders.records[0]
+    dt = sim.config.decision_dt
+    assert record.lane_entry == pytest.approx(1.03 + (75.0 - 14.16 / 2) / 7.5)
+    assert record.lane_exit == pytest.approx(1.03 + (75.0 + 14.16 / 2) / 7.5)
+    assert inside[0] == pytest.approx(record.lane_entry, abs=dt)
+    assert inside[-1] == pytest.approx(record.lane_exit, abs=dt)
+    # Exact birth: at any sample t, y = -75 + v (t - born).
+    t, position = next(iter(positions.items()))
+    assert position[1] == pytest.approx(-75.0 + 7.5 * (t - 1.03), abs=1e-9)

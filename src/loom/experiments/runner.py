@@ -27,6 +27,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import subprocess
 import time
 from dataclasses import asdict, dataclass
@@ -81,6 +82,18 @@ class Cell:
         return f"R{self.reserve:.2f}_{levels}_{digest}"
 
 
+def study_hash(study: dict[str, Any]) -> str:
+    """Hash of everything in a study file that can change a cell's result.
+
+    The grid (which cells exist) and the logger formats (how progress is
+    shown) are left out; the world and every other study setting count.
+    """
+
+    settings = {k: v for k, v in study["study"].items() if k not in ("grid", "logger")}
+    canonical = json.dumps({"world": study["world"], "study": settings}, sort_keys=True)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def load_study(path: Path) -> dict[str, Any]:
     data = yaml.safe_load(path.read_text())
     if not isinstance(data, dict) or "world" not in data or "study" not in data:
@@ -124,6 +137,15 @@ def git_state(folder: Path) -> dict[str, Any]:
     return {"commit": sha, "dirty": dirty}
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
 def content_hash(store: CSVTableStore, table: str) -> str:
     """SHA-256 of a table's rows in segment order (independent of file metadata)."""
 
@@ -147,7 +169,8 @@ class Run:
         self.study = study
         self.settings = study["study"]
         self.cell = cell
-        self.folder = root / cell.cell_id()
+        self.study_hash = study_hash(study)
+        self.folder = root / f"{cell.cell_id()}_{self.study_hash[:8]}"
         self.folder.mkdir(parents=True, exist_ok=True)
         self.store = CSVTableStore(self.folder / "tables")
         self.checkpoints = Checkpointer(
@@ -211,6 +234,7 @@ class Run:
 
     def _state(self) -> tuple[Any, ...]:
         return (
+            self.study_hash,
             self.sim,
             self.demand,
             self.intruders,
@@ -227,7 +251,14 @@ class Run:
         index = self.checkpoints.latest()
         if index is None:
             return
+        state = self.checkpoints.load(index)
+        if state[0] != self.study_hash:
+            raise ValueError(
+                f"checkpoint {index} in {self.folder} was written for another study "
+                "configuration; remove the folder or use the original study file"
+            )
         (
+            _,
             self.sim,
             self.demand,
             self.intruders,
@@ -238,7 +269,7 @@ class Run:
             self.segment,
             self.intervals,
             self.log_step,
-        ) = self.checkpoints.load(index)
+        ) = state
         self.lane = self.measures.lane
         self.store.delete_segments_after(index)
         self.logger.truncate_after(self.log_step)
@@ -301,9 +332,7 @@ class Run:
         for table, rows in self.measures.drain().items():
             self.store.append(table, rows)
         if final and self.intruders is not None:
-            self.store.append(
-                "intruders", [asdict(record) for record in self.intruders.records]
-            )
+            self.store.append("intruders", self.measures.intrusion_rows(self.sim.time))
         self.store.close_segment(self.segment)
         if not final:
             self.checkpoints.save(self.segment, *self._state())
@@ -331,6 +360,7 @@ class Run:
             "complete": True,
             "cell": asdict(self.cell),
             "cell_id": self.cell.cell_id(),
+            "study_hash": self.study_hash,
             "loom": git_state(Path(loom.__file__).parent),
             "study": self.study,
             "derived": derived,

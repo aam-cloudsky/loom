@@ -15,7 +15,14 @@ bounded, and a summary at the end (``docs/model.md`` Sections 3.5 and 3.6):
   compliant aircraft; ``intruder_pair``) and the location (``crossing``: the
   midpoint within 2 w of the crossing point along the axis; ``elsewhere``);
 - ``passages``: times at which compliant aircraft pass the crossing point
-  (a virtual loop detector), from which recovery after an intrusion follows.
+  (a virtual loop detector), from which recovery after an intrusion follows;
+- ``intruders`` (written at the end of the run): one row per intruder with
+  its times, the recovery after it and the number of aircraft it affected.
+
+Memory: the latencies (for the 95th percentile), the detector passages and
+the intruder records grow with the run, one number per completed aircraft or
+intrusion (tens of thousands over hours); the per-aircraft state of
+completed flights is released.
 
 Thresholds (surface clearance): ``collision`` c < 0; ``c_min`` the airspace
 separation minimum (D-15); ``floor`` the floor clearance slot(v_min) - 2r.
@@ -125,6 +132,7 @@ class StudyMeasures:
         self.outside_s = 0.0
         self.occupancy = RunningStat()
         self.passage_times: list[float] = []
+        self.affected: dict[str, set[str]] = {}
 
     # -- observation ---------------------------------------------------------
 
@@ -171,24 +179,28 @@ class StudyMeasures:
                 self.rows["passages"].append({"time": now, "aircraft": name})
             flight.last_progress = progress
             if (
-                intrusion_recent
+                intrusion_recent is not None
                 and crossing_progress is not None
                 and self.lane.progress(mission.reference.position) < crossing_progress
                 and float(np.linalg.norm(mission.reference.velocity))
                 < self.lane.min_speed
             ):
                 flight.braked = True
+                self.affected.setdefault(intrusion_recent, set()).add(name)
         if boundary >= self.warmup:
             self.occupancy.add(len(current))
         self._safety(sim, now)
 
-    def _intrusion_recent(self, now: float) -> bool:
+    def _intrusion_recent(self, now: float) -> str | None:
+        """The latest intruder inside the attribution window at ``now``:
+        from its lane entry to ``RECENT_INTRUSION_S`` after its lane exit."""
+
         if self.intruders is None:
-            return False
-        return any(
-            r.lane_entry <= now and now <= r.lane_exit + RECENT_INTRUSION_S
-            for r in self.intruders.records[-50:]
-        )
+            return None
+        for record in reversed(self.intruders.records[-50:]):
+            if record.lane_entry <= now <= record.lane_exit + RECENT_INTRUSION_S:
+                return record.id
+        return None
 
     def _complete(self, name: str, boundary: float) -> None:
         flight = self.flights.pop(name)
@@ -271,6 +283,37 @@ class StudyMeasures:
 
     # -- outputs -------------------------------------------------------------
 
+    def intrusion_rows(self, end: float) -> list[dict[str, Any]]:
+        """One row per intruder: times, recovery after it and aircraft affected.
+
+        ``affected`` counts the compliant aircraft whose reference fell below
+        v_min behind the crossing while this intruder was the latest one in the
+        attribution window; ``recovery_s`` follows ``recovery_time`` and is
+        empty when the flow did not recover in the data or had no reference.
+        """
+
+        if self.intruders is None:
+            return []
+        rows = []
+        for record in self.intruders.records:
+            recovery = (
+                recovery_time(self.passage_times, record.lane_entry, record.lane_exit)
+                if record.lane_exit < end
+                else None
+            )
+            rows.append(
+                {
+                    "intruder": record.id,
+                    "born": record.born,
+                    "lane_entry": record.lane_entry,
+                    "lane_exit": record.lane_exit,
+                    "removed": record.removed,
+                    "recovery_s": recovery,
+                    "affected": len(self.affected.get(record.id, ())),
+                }
+            )
+        return rows
+
     def drain(self) -> dict[str, list[dict[str, Any]]]:
         """Return and clear the rows produced since the last drain."""
 
@@ -343,4 +386,10 @@ class StudyMeasures:
             measured = [r for r in recoveries if r is not None]
             result["recovery_s"] = stats(measured)
             result["recovery_unresolved"] = len(recoveries) - len(measured)
+            counted = [r for r in records if self.warmup <= r.born < end]
+            result["affected_per_intrusion"] = (
+                sum(len(self.affected.get(r.id, ())) for r in counted) / len(counted)
+                if counted
+                else None
+            )
         return result
