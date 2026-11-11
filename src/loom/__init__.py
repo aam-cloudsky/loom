@@ -69,6 +69,7 @@ from loom.simulation.simulation import (
     decision_interval,
     run,
 )
+from loom.simulation.state import restore, snapshot
 
 __all__ = [
     "NO_SPEED_CAP",
@@ -125,8 +126,10 @@ __all__ = [
     "make_aircraft",
     "occupies",
     "reference_of",
+    "restore",
     "run",
     "slot",
+    "snapshot",
     "speed_for_slot",
     "start_mission",
     "tracking_error",

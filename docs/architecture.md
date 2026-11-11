@@ -318,7 +318,8 @@ src/loom/
     ├── scenario.py                 activate, deactivate, start_mission, complete_mission, complete_arrived
     ├── obstacles.py                new (X3): occupancy and derived obstacles (§5)
     ├── admission.py                new (M3): admission headway, entry check, OriginQueue, admit (FR-S1)
-    └── invariants.py               check of §7 invariants
+    ├── invariants.py               check of §7 invariants
+    └── state.py                    new (2026-11-11): snapshot(*objects), restore(data); a resumed run is bit-identical
 ```
 
 Other folders:
