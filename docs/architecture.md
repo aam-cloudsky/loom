@@ -251,14 +251,14 @@ sequenceDiagram
 ```
 
 ```python
-def decision_interval(scenario, simulation, registry, missions, corridors, cfg):
-    scenario.complete_arrived(registry, missions)
-    scenario.admit(registry, missions, corridors)
-    active = registry.active()
-    neighborhood = Neighborhood(active)
-    for aircraft in active:
-        aircraft.command = aircraft.pilot(aircraft, reference_of(aircraft), neighborhood)
-    simulation.step(cfg.decision_dt)      # substeps × (aircraft motion, then reference motion)
+def decision_interval(simulation, dispatch=None, on_physics_step=None):
+    completed = complete_arrived(simulation.registry, simulation.missions)
+    if dispatch is not None:
+        dispatch(simulation)              # caller policy: admission, intruders
+    active = simulation.registry.active()
+    piloting.decide(active, simulation.missions, Neighborhood(active))
+    simulation.step(on_physics_step)      # substeps × (aircraft motion, then reference motion)
+    return completed
 ```
 
 **Properties:**
