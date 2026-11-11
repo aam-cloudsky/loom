@@ -20,7 +20,13 @@ from loom.models.corridor import Corridor
 from loom.models.crossing import Crossing
 from loom.models.formation import Formation
 from loom.models.lane import NO_SPEED_CAP, Lane
-from loom.models.mission import Mission, Missions, lane_of, reference_of
+from loom.models.mission import (
+    Mission,
+    Missions,
+    lane_of,
+    reference_of,
+    tracking_error,
+)
 from loom.models.pilot.base import Pilot
 from loom.models.pilot.compliant import CompliantPilot
 from loom.models.pilot.null import NullPilot
@@ -123,4 +129,5 @@ __all__ = [
     "slot",
     "speed_for_slot",
     "start_mission",
+    "tracking_error",
 ]
