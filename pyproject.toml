@@ -20,7 +20,7 @@ experiments = [
     "pyarrow>=16",
 ]
 tensorboard = [
-    "tensorboard>=2.16",
+    "tensorboardX>=2.6",
 ]
 
 [project.urls]
