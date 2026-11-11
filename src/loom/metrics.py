@@ -103,7 +103,7 @@ class SafetyEvent:
     follower's slot; ``value`` is then the gap, otherwise the clearance).
     ``first`` and ``second`` are sorted ids, except for a formation loss,
     where they are the follower and the leader. ``position`` is the midpoint
-    of the two centres.
+    of the two centers.
     """
 
     time: float
@@ -332,7 +332,7 @@ def close_pairs(
     Returns index arrays i < j into ``aircraft`` and their clearances, in the
     order of ``pairwise_clearances`` (row-major upper triangle), so counts and
     values equal the all-pairs computation. Candidates come from a k-d tree
-    query at centre distance threshold + 2 r_max: O(N log N + k) per sample.
+    query at center distance threshold + 2 r_max: O(N log N + k) per sample.
     """
 
     empty = np.empty(0, dtype=np.intp)
@@ -358,8 +358,8 @@ def close_pairs(
 def minimum_clearance(aircraft: list[Aircraft]) -> float:
     """Smallest surface clearance over all pairs, exact, without testing all.
 
-    The nearest centre gives an upper bound c0 = d_nn - 2 r_min on the
-    minimum; a pair can only beat it if its centre distance is at most
+    The nearest center gives an upper bound c0 = d_nn - 2 r_min on the
+    minimum; a pair can only beat it if its center distance is at most
     d_nn + 2 (r_max - r_min), so only those pairs are evaluated.
     """
 

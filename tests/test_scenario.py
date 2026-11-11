@@ -228,3 +228,25 @@ def test_start_mission_accepts_exactly_the_floor() -> None:
         sim.registry, sim.missions, aircraft("c"), sim.corridors[0], 100.0 - floor
     )
     assert {"a", "b", "c"} <= set(sim.missions)
+
+
+def test_floor_uses_the_follower_reaction_and_braking() -> None:
+    """The follower's t_react and b_max set the floor, ahead and behind."""
+
+    from helpers import A_MAX
+
+    sim = simulation()
+    start_mission(sim.registry, sim.missions, aircraft("lead"), sim.corridors[0], 100.0)
+    default_floor = _floor()
+    slow = aircraft("slow")
+    slow.t_react = 3.0  # floor 2r + 3 v_min + v_min^2 / 2b = 21.37 m behind
+    with pytest.raises(ValueError, match="closer than slot"):
+        start_mission(
+            sim.registry, sim.missions, slow, sim.corridors[0], 100.0 - default_floor
+        )
+    ahead = aircraft("ahead")
+    ahead.t_react = 3.0  # ahead: the existing aircraft follows, its floor holds
+    start_mission(
+        sim.registry, sim.missions, ahead, sim.corridors[0], 100.0 + default_floor
+    )
+    assert default_floor < 2 * 2.08 + 3.0 * 5.0 + 25.0 / (2.0 * A_MAX)

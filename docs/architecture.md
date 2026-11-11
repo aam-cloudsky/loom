@@ -304,7 +304,7 @@ src/loom/
 │   ├── lane.py                     (no obstacle list)
 │   ├── corridor.py                 new
 │   ├── crossing.py                 new (2026-11-11): Crossing, the orthogonal path of an intruder (A, B, blocking length)
-│   ├── mission.py                  new: Mission, reference_of, lane_of
+│   ├── mission.py                  new: Mission, reference_of, lane_of, tracking_error
 │   ├── registry.py                 new: AircraftRegistry
 │   └── separation.py               new (2026-10-17): slot, AircraftProfile, lane capacity (N_max, N_av, v_op, headway)
 ├── config.py                       YAML world configuration: schema, validation, build_simulation, make_aircraft
@@ -312,7 +312,8 @@ src/loom/
 │   ├── aircraft_motion/            advance(active_aircraft, dt); dynamics; kinematics; neighborhood
 │   ├── reference_motion/           advance(lane, obstacles, dt); lane_dynamics (IDM)
 │   └── piloting/                   new: decide(active_aircraft, missions, neighborhood) → writes aircraft.command
-├── metrics.py                      new (M3): TrafficRecorder, read-only observer (FR-E1, FR-E5)
+├── metrics.py                      new (M3): TrafficRecorder, read-only observer (FR-E1, FR-E5); SafetyEvent, RunningStat; close_pairs, minimum_clearance (k-d tree)
+├── experiments/                    new (2026-11-11): experiment toolset, never imported by the core (seeds, processes, measures, sinks, checkpoint, callbacks, runner, grid)
 └── simulation/                     new
     ├── simulation.py               Simulation.step(decision_dt): substeps of aircraft then reference motion; Overlap detection (FR-W5)
     ├── scenario.py                 activate, deactivate, start_mission, complete_mission, complete_arrived

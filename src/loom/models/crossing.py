@@ -2,8 +2,8 @@
 
 The path is horizontal and orthogonal to the lane axis at the axis point
 ``at · L``. It runs from A to B, each ``distance`` from the axis. An aircraft
-of radius r flying along it occupies the lane volume (Section 5 of
-``docs/architecture.md``: body overlapping a volume of half-width w/2 around
+of radius r flying along it occupies the lane volume (``docs/equations.md``
+Section 9: body overlapping a volume of half-width w/2 around
 the axis) over a blocking length B = w + 2r, so at speed v it blocks the lane
 for B / v.
 
@@ -89,7 +89,7 @@ class Crossing:
 
     def beyond_perception(self, d_safe: float, radius: float) -> bool:
         """Whether A and B lie beyond the perception distance of every aircraft
-        inside the lane: centre distance d_safe + 2r from an aircraft at the
+        inside the lane: center distance d_safe + 2r from an aircraft at the
         lane edge."""
 
         return self.distance > d_safe + 2.0 * radius + self.lane.width / 2.0

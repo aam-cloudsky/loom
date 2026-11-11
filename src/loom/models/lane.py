@@ -93,7 +93,7 @@ class Lane:
         return float(np.linalg.norm(displacement - self.direction * along))
 
     def contains_body(self, position: np.ndarray, radius: float) -> bool:
-        """Whether a body of ``radius`` centred at ``position`` lies entirely
+        """Whether a body of ``radius`` centered at ``position`` lies entirely
         inside the lane's lateral extent (lane containment)."""
 
         return self.lateral_offset(position) + radius <= self.width / 2.0
