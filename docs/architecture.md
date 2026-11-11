@@ -303,6 +303,7 @@ src/loom/
 │   ├── formation.py
 │   ├── lane.py                     (no obstacle list)
 │   ├── corridor.py                 new
+│   ├── crossing.py                 new (2026-11-11): Crossing, the orthogonal path of an intruder (A, B, blocking length)
 │   ├── mission.py                  new: Mission, reference_of, lane_of
 │   ├── registry.py                 new: AircraftRegistry
 │   └── separation.py               new (2026-10-17): slot, AircraftProfile, lane capacity (N_max, N_av, v_op, headway)

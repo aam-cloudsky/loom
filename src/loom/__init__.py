@@ -17,6 +17,7 @@ from loom.config import (
 from loom.metrics import TrafficRecorder
 from loom.models.aircraft import Aircraft, AircraftId
 from loom.models.corridor import Corridor
+from loom.models.crossing import Crossing
 from loom.models.formation import Formation
 from loom.models.lane import NO_SPEED_CAP, Lane
 from loom.models.mission import Mission, Missions, lane_of, reference_of
@@ -74,6 +75,7 @@ __all__ = [
     "CompliantPilot",
     "ConfigError",
     "Corridor",
+    "Crossing",
     "DispatchPolicy",
     "FloorIntrusion",
     "Formation",

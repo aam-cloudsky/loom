@@ -206,6 +206,18 @@ Further rules:
 
 **Analytical baselines used in M3:** N_max, N_av, s, v_op; the design flow 3600·v_op/s; the flow peak 3600·v\*/slot(v\*) with v\* = max(√(4rb), v_min).
 
+## 11b. Crossing geometry (2026-11-11)
+
+`models/crossing.py::Crossing(lane, at, distance)`. The path of a non-compliant aircraft is horizontal and orthogonal to the lane axis at the axis point p_c = o + at·L·û (0 < at < 1):
+
+  n̂ = (ẑ × û)/‖ẑ × û‖,   A = p_c − distance·n̂,   B = p_c + distance·n̂,   distance > w/2
+
+A body of radius r on the path occupies the lane volume while its centre is within w/2 + r of the axis (§9), so it blocks the lane over
+
+  B_len = w + 2r   (14.16 m for w = 10 m and the default aircraft),   T_b = B_len / v
+
+`beyond_perception(d_safe, r)` holds when distance > d_safe + 2r + w/2: A and B are outside the repulsion range of every aircraft inside the lane (64.48 m for w = 10 m). The distance is absolute, not a multiple of w: with w = 10 m a multiple such as 1.5·w/2 would place A inside the perception region.
+
 ## 12. Relation to the legacy equations
 
 `docs/legacy/flight_dynamics_docs/equations.md` (research proposal, Eq. 1–13):
