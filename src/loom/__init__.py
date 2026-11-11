@@ -22,6 +22,7 @@ from loom.models.lane import NO_SPEED_CAP, Lane
 from loom.models.mission import Mission, Missions, lane_of, reference_of
 from loom.models.pilot.base import Pilot
 from loom.models.pilot.compliant import CompliantPilot
+from loom.models.pilot.null import NullPilot
 from loom.models.quantities import Acceleration, Position, Speed, Time, Velocity
 from loom.models.reference_particle import ReferenceParticle
 from loom.models.registry import AircraftRegistry
@@ -83,6 +84,7 @@ __all__ = [
     "Mission",
     "Missions",
     "Neighborhood",
+    "NullPilot",
     "Observer",
     "OriginQueue",
     "Overlap",

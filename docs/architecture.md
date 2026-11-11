@@ -298,7 +298,7 @@ Current folders are kept. New files are marked **new**.
 src/loom/
 ├── models/                         state and contracts; never imports nodes/ at runtime
 │   ├── aircraft.py                 Aircraft (+ command)
-│   ├── pilot/base.py, compliant.py
+│   ├── pilot/base.py, compliant.py, null.py (NullPilot: zero command; hovering obstacle or crossing intruder)
 │   ├── reference_particle.py       (no aircraft pointer)
 │   ├── formation.py
 │   ├── lane.py                     (no obstacle list)

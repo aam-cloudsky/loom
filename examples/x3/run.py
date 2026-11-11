@@ -27,18 +27,6 @@ OUTPUT = HERE / "output"
 DEFAULT_CONFIG = HERE / "x3.yaml"
 
 
-class HoverPilot:
-    """Non-compliant pilot: holds still (zero commanded acceleration)."""
-
-    def __call__(
-        self,
-        aircraft: loom.Aircraft,
-        reference: loom.ReferenceParticle | None,
-        neighborhood: loom.Neighborhood,
-    ) -> loom.Acceleration:
-        return loom.Acceleration(np.zeros_like(aircraft.position))
-
-
 def build(
     config: loom.LoadedConfig, scheme: str
 ) -> tuple[loom.Simulation, loom.Mission, loom.Aircraft]:
@@ -50,7 +38,7 @@ def build(
     sim, corridors = loom.build_simulation(world)
     corridor = corridors[settings["corridor"]]
     obstacle_spec = settings["obstacle"]
-    obstacle = loom.make_aircraft(world, obstacle_spec["id"], pilot=HoverPilot())
+    obstacle = loom.make_aircraft(world, obstacle_spec["id"], pilot=loom.NullPilot())
     normal = np.cross(np.array([0.0, 0.0, 1.0]), corridor.direction)
     position = (
         corridor.origin

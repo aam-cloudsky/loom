@@ -7,16 +7,13 @@ import pytest
 
 from helpers import A_MAX, aircraft, corridor, simulation, vec
 from loom import (
-    Acceleration,
-    Aircraft,
     AircraftProfile,
     Corridor,
     Formation,
     Lane,
-    Neighborhood,
+    NullPilot,
     OriginQueue,
     Position,
-    ReferenceParticle,
     Simulation,
     SimulationConfig,
     Speed,
@@ -33,18 +30,6 @@ from loom import (
     run,
     start_mission,
 )
-
-
-class HoverPilot:
-    """Non-compliant pilot holding still."""
-
-    def __call__(
-        self,
-        aircraft: Aircraft,
-        reference: ReferenceParticle | None,
-        neighborhood: Neighborhood,
-    ) -> Acceleration:
-        return Acceleration(np.zeros(3))
 
 
 def test_admission_spacing_spreads_the_available_capacity() -> None:
@@ -98,7 +83,7 @@ def test_entry_is_blocked_while_the_origin_is_occupied() -> None:
     sim = simulation()
     lane = sim.corridors[0].lanes[0]
     plane = aircraft("new")
-    blocker = aircraft("blocker", pilot=HoverPilot())
+    blocker = aircraft("blocker", pilot=NullPilot())
     activate(sim.registry, blocker, Position(vec(10.0)), Velocity(vec(0.0)))
     assert not entry_clear(sim, lane, plane)
 
@@ -111,7 +96,7 @@ def test_entry_is_blocked_while_the_origin_is_occupied() -> None:
     needed = admission_spacing(lane, plane)  # s = L / N_av, centres
     for offset, clear in ((-0.01, False), (0.01, True)):
         other_sim = simulation()
-        other = aircraft("other", pilot=HoverPilot())
+        other = aircraft("other", pilot=NullPilot())
         activate(
             other_sim.registry,
             other,
@@ -168,7 +153,7 @@ def test_recorder_counts_collisions_and_arrivals() -> None:
     for name, x in (("x", 300.0), ("y", 303.0)):
         activate(
             crowded.registry,
-            aircraft(name, pilot=HoverPilot()),
+            aircraft(name, pilot=NullPilot()),
             Position(vec(x)),
             Velocity(vec(0.0)),
         )
@@ -186,7 +171,7 @@ def test_overlaps_are_detected_every_physics_step_when_enabled(detect: bool) -> 
     for name, x in (("x", 300.0), ("y", 303.0)):
         activate(
             sim.registry,
-            aircraft(name, pilot=HoverPilot()),
+            aircraft(name, pilot=NullPilot()),
             Position(vec(x)),
             Velocity(vec(0.0)),
         )
@@ -206,7 +191,7 @@ def test_minimum_clearance_is_global_not_cut_off() -> None:
     for name, x in (("x", 300.0), ("y", 380.0)):
         activate(
             sim.registry,
-            aircraft(name, pilot=HoverPilot()),
+            aircraft(name, pilot=NullPilot()),
             Position(vec(x)),
             Velocity(vec(0.0)),
         )
@@ -314,7 +299,7 @@ def test_airspace_loss_of_separation_covers_aircraft_without_mission(
     sim = simulation()
     plane = aircraft("coop")
     start_mission(sim.registry, sim.missions, plane, sim.corridors[0], 100.0, 0.0)
-    hover = aircraft("hover", pilot=HoverPilot())
+    hover = aircraft("hover", pilot=NullPilot())
     x = 100.0 + 2 * 2.08 + clearance
     activate(sim.registry, hover, Position(vec(x)), Velocity(vec(0.0)))
     recorder = TrafficRecorder(sim)
@@ -331,7 +316,7 @@ def test_airspace_loss_of_separation_counts_two_cooperative_formations() -> None
     sim = simulation()
     first = aircraft("first")
     start_mission(sim.registry, sim.missions, first, sim.corridors[0], 100.0, 0.0)
-    other = aircraft("other", pilot=HoverPilot())
+    other = aircraft("other", pilot=NullPilot())
     side = vec(100.0) + np.array([0.0, 2 * 2.08 + 1.0, 0.0])  # 1 m beside it
     activate(sim.registry, other, Position(side), Velocity(vec(0.0)))
     recorder = TrafficRecorder(sim, separation_minimum=2.0)  # a policy value
@@ -346,7 +331,7 @@ def test_loss_events_count_onsets_not_samples() -> None:
     sim = simulation()
     plane = aircraft("coop")
     start_mission(sim.registry, sim.missions, plane, sim.corridors[0], 100.0, 0.0)
-    hover = aircraft("hover", pilot=HoverPilot())
+    hover = aircraft("hover", pilot=NullPilot())
     activate(sim.registry, hover, Position(vec(106.0)), Velocity(vec(0.0)))
     recorder = TrafficRecorder(sim)
     for _ in range(3):
@@ -378,7 +363,7 @@ def overlapping_large_aircraft(sim: Simulation) -> None:
     """Activate two hovering aircraft of radius 10 m overlapping by 1 m."""
 
     for name, x in (("x", 300.0), ("y", 319.0)):
-        plane = aircraft(name, pilot=HoverPilot())
+        plane = aircraft(name, pilot=NullPilot())
         plane.radius = 10.0
         activate(sim.registry, plane, Position(vec(x)), Velocity(vec(0.0)))
 
@@ -419,7 +404,7 @@ def test_default_separation_minimum_is_not_clamped() -> None:
     for name, x in (("x", 300.0), ("y", 380.0)):
         activate(
             sim.registry,
-            aircraft(name, pilot=HoverPilot()),
+            aircraft(name, pilot=NullPilot()),
             Position(vec(x)),
             Velocity(vec(0.0)),
         )

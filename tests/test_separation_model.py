@@ -7,10 +7,9 @@ import pytest
 
 from helpers import A_MAX, aircraft, corridor, simulation, vec
 from loom import (
-    Acceleration,
     Aircraft,
     AircraftProfile,
-    Neighborhood,
+    NullPilot,
     Position,
     ReferenceParticle,
     Time,
@@ -137,18 +136,6 @@ def test_the_reference_resumes_when_the_obstacle_leaves() -> None:
     assert reference.velocity[0] > 1.0
 
 
-class HoverPilot:
-    """Non-compliant pilot holding still."""
-
-    def __call__(
-        self,
-        aircraft: Aircraft,
-        reference: ReferenceParticle | None,
-        neighborhood: Neighborhood,
-    ) -> Acceleration:
-        return Acceleration(np.zeros(3))
-
-
 def test_an_obstacle_appearing_inside_the_floor_is_recorded_once() -> None:
     sim = simulation()
     plane = aircraft("a")
@@ -156,7 +143,7 @@ def test_an_obstacle_appearing_inside_the_floor_is_recorded_once() -> None:
     run(sim, 2.0)
     assert sim.floor_intrusions == []
     x = float(mission.reference.position[0])
-    intruder = aircraft("intruder", pilot=HoverPilot())
+    intruder = aircraft("intruder", pilot=NullPilot())
     activate(sim.registry, intruder, Position(vec(x + 6.0)), Velocity(vec(0.0)))
     run(sim, 2.0)
     assert len(sim.floor_intrusions) == 1  # onset only, not every step
@@ -234,7 +221,7 @@ def test_a_level_obstacle_is_recorded_once_and_the_reference_moves_on() -> None:
     mission = start_mission(sim.registry, sim.missions, plane, sim.corridors[0], 100.0)
     run(sim, 2.0)
     x = float(mission.reference.position[0])
-    level = aircraft("level", pilot=HoverPilot())
+    level = aircraft("level", pilot=NullPilot())
     activate(sim.registry, level, Position(vec(x)), Velocity(vec(0.0)))
     run(sim, 2.0)
     assert [(e.aircraft, e.leader) for e in sim.floor_intrusions] == [("a", "level")]

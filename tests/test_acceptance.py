@@ -6,18 +6,14 @@ properties that hold by construction of the model; experimental outcomes
 gates (``docs/testing.md``).
 """
 
-import numpy as np
 import pytest
 
 from helpers import aircraft, simulation, vec
 from loom import (
-    Acceleration,
-    Aircraft,
     AircraftProfile,
-    Neighborhood,
+    NullPilot,
     OriginQueue,
     Position,
-    ReferenceParticle,
     Simulation,
     TrafficRecorder,
     Velocity,
@@ -28,18 +24,6 @@ from loom import (
 )
 
 pytestmark = pytest.mark.acceptance
-
-
-class HoverPilot:
-    """Non-compliant pilot holding still."""
-
-    def __call__(
-        self,
-        aircraft: Aircraft,
-        reference: ReferenceParticle | None,
-        neighborhood: Neighborhood,
-    ) -> Acceleration:
-        return Acceleration(np.zeros(3))
 
 
 class EveryInterval:
@@ -60,7 +44,7 @@ def test_fr_s1_a_blocked_lane_never_holds_more_than_n_av() -> None:
 
     sim = simulation(length=150.0, check=False)
     lane = sim.corridors[0].lanes[0]
-    blocker = aircraft("blocker", pilot=HoverPilot())
+    blocker = aircraft("blocker", pilot=NullPilot())
     activate(sim.registry, blocker, Position(vec(140.0)), Velocity(vec(0.0)))
     available = lane.capacity(AircraftProfile.of(blocker)).available_aircraft
     dispatch = EveryInterval(OriginQueue(sim.corridors[0]))
