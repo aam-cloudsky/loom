@@ -11,20 +11,23 @@ Start here. Every document in this repository has one of four statuses:
 
 ## Reading order
 
-1. [`../README.md`](../README.md) — what Loom is for, the core idea, a first run.
-2. [`architecture.md`](architecture.md) — entities, contracts, ownership, step order (§1–§11).
-3. [`equations.md`](equations.md) — every equation, its hypotheses and the function that implements it.
-4. [`../examples/README.md`](../examples/README.md) — the experiments (X1, X2, X3, M3) and the viewer.
-5. [`architecture.md` §12](architecture.md#12-implementation-history-and-experiments) — criteria fixed before each experiment and the results.
-6. [`analysis/x1_compliant_pilot.md`](analysis/x1_compliant_pilot.md) — why the previous pilot failed X1, and what was decided.
-7. [`architecture.md` §13](architecture.md#13-open-questions) — open questions.
-8. [`decisions.md`](decisions.md) — the decision history: every decision with its motivation for and against, trade-offs, rejected options and examples, in order, so the direction of the project is visible.
-9. [`testing.md`](testing.md) — test categories: unit, regression, acceptance, experiment (verification vs validation).
+1. [`model.md`](model.md): the model and method, in the register of a scientific article: start here to understand what Loom simulates and why; [`model_conformance.md`](model_conformance.md) maps it to the code.
+2. [`../README.md`](../README.md) — what Loom is for, the core idea, a first run.
+3. [`architecture.md`](architecture.md) — entities, contracts, ownership, step order (§1–§11).
+4. [`equations.md`](equations.md) — every equation, its hypotheses and the function that implements it.
+5. [`../examples/README.md`](../examples/README.md) — the experiments (X1, X2, X3, M3) and the viewer.
+6. [`architecture.md` §12](architecture.md#12-implementation-history-and-experiments) — criteria fixed before each experiment and the results.
+7. [`analysis/x1_compliant_pilot.md`](analysis/x1_compliant_pilot.md) — why the previous pilot failed X1, and what was decided.
+8. [`architecture.md` §13](architecture.md#13-open-questions) — open questions.
+9. [`decisions.md`](decisions.md) — the decision history: every decision with its motivation for and against, trade-offs, rejected options and examples, in order, so the direction of the project is visible.
+10. [`testing.md`](testing.md) — test categories: unit, regression, acceptance, experiment (verification vs validation).
 
 ## Status of every document
 
 | Document | Status | Notes |
 |---|---|---|
+| `model.md` | current (normative) | the model Loom must implement; divergences from the code are listed in `model_conformance.md` |
+| `model_conformance.md` | current | anchor of `model.md` → code → tests → verdict, with the commit checked |
 | `../README.md` | current | |
 | `architecture.md` | current | §1–§11 and §13 describe the current code; §12 is a dated record (criteria and results per round; definitions there may be superseded, see `decisions.md`) |
 | `equations.md` | current | replaces `legacy/flight_dynamics_docs/equations.md` |
@@ -39,13 +42,11 @@ Start here. Every document in this repository has one of four statuses:
 
 ## Research question
 
-As recorded in the research ideas of 2026-09-26 (quoted in `legacy/aircraft_motion_docs/architecture.md` §1.1):
+> When non-compliant aircraft cross a saturated corridor at a given rate and speed, which capacity reserve maximizes the corridor's long-run throughput, and at what cost in safety?
 
-> How does aircraft non-compliance propagate through collision-avoidance interactions in bidirectional UAM corridors, and how should operational capacity be reserved and controlled to preserve safe throughput?
+The model that answers it is described in [`model.md`](model.md). The question replaces the wording of 2026-09-26 ("How does aircraft non-compliance propagate through collision-avoidance interactions in bidirectional UAM corridors, and how should operational capacity be reserved and controlled to preserve safe throughput?"), which asked for a description and assumed opposite lanes; the current question asks for an optimum on one lane. Propagation between opposite lanes remains future work.
 
-The hypothesis is a causal chain across scales: a non-compliant pilot (microscopic) → collision-avoidance interactions → propagation to the other lane or direction (mesoscopic) → throughput and capacity degradation (macroscopic) → capacity reserve R and admission control as the remedy.
-
-**What distinguishes it from existing work.** Murthy et al. (2025), *Separation Assurance in Urban Air Mobility Systems Using Shared Scheduling Protocols*, already study non-compliant aircraft in UAM; their testing environment is public ([UAM Shared Scheduling](https://github.com/suryakmurthy/UAM_shared_scheduling), with a `non_compliant_percentage` parameter; it builds on the code of Brittain et al., arXiv 2003.08353). In the paper, as summarized in `legacy/aircraft_motion_docs/architecture.md` §2.4, non-compliant aircraft follow the corridor and nominal speed but ignore "wait" commands, and same-route overtaking conflicts are explicitly excluded. The repository's README does not define the behavior. Loom targets the interactions they exclude: in-lane conflicts produced by a non-compliant pilot, and their propagation between lanes. This must be checked against the code of those projects before it is claimed (roadmap step 2).
+**Related work to check before claiming novelty.** Murthy et al. (2025), *Separation Assurance in Urban Air Mobility Systems Using Shared Scheduling Protocols*, study non-compliant aircraft in UAM with a public testing environment ([UAM Shared Scheduling](https://github.com/suryakmurthy/UAM_shared_scheduling)); there, non-compliant aircraft follow the corridor and nominal speed but ignore "wait" commands, and same-route overtaking conflicts are excluded.
 
 ## Roadmap
 

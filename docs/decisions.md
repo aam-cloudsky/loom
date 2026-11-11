@@ -63,6 +63,7 @@ Full discussions are kept outside the repository, in `references/raw/discussions
 | D-14 | 2026-10-17 | Keep this decision history, in this format | active | §3 |
 | D-15 | 2026-10-17 | Default c_min = floor clearance less one tracking length; losses also reported as onset events | active | §3 |
 | D-16 | 2026-11-09 | Domain invariants: min_speed > 0, b_max ≤ a_max, c_min ≥ 0 | active | §4 |
+| D-17 | 2026-11-09 | `model.md` is the normative model and method; `model_conformance.md` maps it to the code | active | §5 |
 
 ## 3. Decisions of the third review round (2026-10-17)
 
@@ -278,3 +279,20 @@ Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, t
   - (−) `min_speed: 0` in a YAML file fails at load with `ConfigError` naming `lanes[0].min_speed`.
   - (−) b_max = 6.5 m/s² with a_max = 4.25 m/s² fails at load with `ConfigError` naming `aircraft.b_max` and both values.
   - (+) Two hovering aircraft of radius 10 m: the D-15 value is about −2.79 m, so c_min = 0 with the flag set, and a 1 m body overlap counts as a collision and an airspace loss.
+
+## 5. Model documentation (2026-11-09)
+
+### D-17. `model.md` is the normative model and method
+- **Decision.** `docs/model.md` ("Loom: model and method") describes, in the register of the methods section of a scientific article, the model Loom must implement: entities, assumptions, equations, capacity and admission, safety measures, invariants, verification and limitations. It is the reader's entry point. It is independent of the project's history: no decision ids, issue numbers, commit hashes or internal paths in its body, and the literature is cited where a construct comes from. `docs/model_conformance.md` maps every anchor of `model.md` (assumptions, equations, claims) to the implementing functions and the tests, with a verdict (conforming, unproven, divergent) and the commit checked. `docs/equations.md` remains the equation reference with implementation detail. `tests/test_model_doc.py` asserts every printed number of `model.md` against the code.
+- **For (+).**
+  - The code is checked against the author's intent, not the reverse: a divergence is a finding for the author (the text or the code is wrong), never a silent edit.
+  - One document a reviewer of the thesis can read without the code.
+  - Printed numbers cannot drift from the code.
+- **Against (−).** Two documents to keep in step with the code (`model.md` for intent, `model_conformance.md` for the mapping), and the conformance table must be re-checked after every model change.
+- **Trade-offs.** Implementation detail (tolerances, function names, iteration counts) stays out of `model.md` and lives in `equations.md` and `model_conformance.md`.
+- **Rejected.**
+  - Traceability tags inside `model.md`: they make the method read like a code index.
+  - Describing the code as it is: it would make the text follow the code instead of checking it.
+- **Examples.**
+  - *Positive:* the conformance check found that `start_mission` admits a mission without the N_av and entry-spacing checks of Assumption 12; it is listed as divergent for the author to decide.
+  - *Negative:* changing the text of Assumption 12 to "entries through admission" to make the row conforming.
