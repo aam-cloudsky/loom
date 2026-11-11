@@ -19,7 +19,8 @@ Safety definitions (FR-E5), used by every metric:
   every physics step is checked when ``SimulationConfig.detect_overlaps`` is
   on (``Simulation.overlaps``, FR-W5);
 * **minimum clearance**: the smallest surface-to-surface clearance between
-  any two active aircraft over all samples (all pairs, no cut-off);
+  any two active aircraft over all samples (exact over all pairs, no
+  cut-off; computed by ``minimum_clearance`` from a k-d tree);
 * **formation loss of separation** (operational): two consecutive aircraft
   of the same lane formation (missions ordered by progress) whose
   longitudinal centre-to-centre gap is below the follower's separation slot,
@@ -57,6 +58,7 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 
 import numpy as np
+from scipy.spatial import cKDTree  # type: ignore
 
 from loom.models.aircraft import Aircraft, AircraftId
 from loom.models.mission import Mission, lane_of
@@ -116,16 +118,15 @@ class TrafficRecorder:
             float(np.linalg.norm(a.velocity)) for a in current_aircraft(sim)
         )
 
-        clearances = pairwise_clearances(active)
-        if clearances.size:
-            self.collisions += int(np.count_nonzero(clearances < 0.0))
-            self.min_clearance = min(self.min_clearance, float(clearances.min()))
+        if len(active) >= 2:
+            self.min_clearance = min(self.min_clearance, minimum_clearance(active))
             minimum = self.airspace_separation_minimum(active)
-            i, j = np.triu_indices(len(active), k=1)
-            breached = np.flatnonzero(clearances < minimum)
-            self.airspace_losses_of_separation += int(breached.size)
+            i, j, clearances = close_pairs(active, minimum)
+            self.collisions += int(np.count_nonzero(clearances < 0.0))
+            self.airspace_losses_of_separation += int(clearances.size)
             pairs = {
-                tuple(sorted((active[i[k]].id, active[j[k]].id))) for k in breached
+                tuple(sorted((active[a].id, active[b].id)))
+                for a, b in zip(i.tolist(), j.tolist(), strict=True)
             }
             self.airspace_loss_events += len(pairs - self._airspace_breaches)
             self._airspace_breaches = pairs
@@ -239,11 +240,67 @@ class TrafficRecorder:
         }
 
 
+def close_pairs(
+    aircraft: list[Aircraft], threshold: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Pairs whose surface clearance is below ``threshold`` (FR-W4 formula).
+
+    Returns index arrays i < j into ``aircraft`` and their clearances, in the
+    order of ``pairwise_clearances`` (row-major upper triangle), so counts and
+    values equal the all-pairs computation. Candidates come from a k-d tree
+    query at centre distance threshold + 2 r_max: O(N log N + k) per sample.
+    """
+
+    empty = np.empty(0, dtype=np.intp)
+    if len(aircraft) < 2:
+        return empty, empty, np.empty(0)
+    positions = np.asarray([a.position for a in aircraft], dtype=float)
+    radii = np.asarray([a.radius for a in aircraft], dtype=float)
+    reach = threshold + 2.0 * float(radii.max())
+    reach += 1e-9 * max(1.0, reach)  # candidates only; the filter is exact
+    if reach < 0.0:
+        return empty, empty, np.empty(0)
+    candidates = cKDTree(positions).query_pairs(reach, output_type="ndarray")
+    if candidates.size == 0:
+        return empty, empty, np.empty(0)
+    order = np.lexsort((candidates[:, 1], candidates[:, 0]))
+    i, j = candidates[order, 0], candidates[order, 1]
+    distance = np.linalg.norm(positions[i] - positions[j], axis=1)
+    clearance = distance - radii[i] - radii[j]
+    keep = clearance < threshold
+    return i[keep], j[keep], clearance[keep]
+
+
+def minimum_clearance(aircraft: list[Aircraft]) -> float:
+    """Smallest surface clearance over all pairs, exact, without testing all.
+
+    The nearest centre gives an upper bound c0 = d_nn - 2 r_min on the
+    minimum; a pair can only beat it if its centre distance is at most
+    d_nn + 2 (r_max - r_min), so only those pairs are evaluated.
+    """
+
+    if len(aircraft) < 2:
+        return np.inf
+    positions = np.asarray([a.position for a in aircraft], dtype=float)
+    radii = np.asarray([a.radius for a in aircraft], dtype=float)
+    tree = cKDTree(positions)
+    nearest, _ = tree.query(positions, k=2)
+    reach = float(nearest[:, 1].min()) + 2.0 * float(radii.max() - radii.min())
+    # A small margin keeps the nearest pair a candidate despite rounding
+    # differences between the two k-d tree queries.
+    reach += 1e-9 * max(1.0, reach)
+    candidates = tree.query_pairs(reach, output_type="ndarray")
+    i, j = candidates[:, 0], candidates[:, 1]
+    distance = np.linalg.norm(positions[i] - positions[j], axis=1)
+    return float((distance - radii[i] - radii[j]).min())
+
+
 def pairwise_clearances(aircraft: list[Aircraft]) -> np.ndarray:
     """Surface-to-surface clearance of every unordered pair (FR-W4 formula).
 
-    Exact over all pairs (no distance cut-off), so the minimum is global.
-    Cost O(N^2) per sample, evaluated once per decision interval.
+    Exact over all pairs (no distance cut-off). Cost O(N^2): kept as the test
+    oracle of ``close_pairs`` and ``minimum_clearance``, which the recorder
+    uses.
     """
 
     if len(aircraft) < 2:

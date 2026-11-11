@@ -54,7 +54,7 @@ Velocity is never clipped after integration.
 
 ## 4. Clearance
 
-`nodes/aircraft_motion/neighborhood.py` (FR-W4); also `metrics.pairwise_clearances`.
+`nodes/aircraft_motion/neighborhood.py` (FR-W4); also `metrics.close_pairs` and `metrics.minimum_clearance` (k-d tree, used by the recorder), with `metrics.pairwise_clearances` (all pairs) kept as their test oracle.
 
   c_ij = ‖p_i − p_j‖ − r_i − r_j
 

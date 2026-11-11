@@ -426,3 +426,40 @@ def test_negative_policy_separation_minimum_is_rejected() -> None:
 def test_non_negative_policy_separation_minimum_is_accepted(minimum: float) -> None:
     recorder = TrafficRecorder(simulation(), separation_minimum=minimum)
     assert recorder.separation_minimum == minimum
+
+
+# --- C3: safety pairs by neighbor search -------------------------------------
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_close_pairs_and_minimum_equal_the_all_pairs_oracle(seed: int) -> None:
+    from loom.metrics import close_pairs, minimum_clearance, pairwise_clearances
+
+    rng = np.random.default_rng(seed)
+    count = int(rng.integers(2, 60))
+    span = float(rng.choice([20.0, 200.0, 2000.0]))
+    fleet = []
+    for k in range(count):
+        plane = aircraft(f"a{k:03d}", vec(*rng.uniform(0.0, span, size=3)))
+        plane.radius = float(rng.choice([2.08, 0.5, 4.0]))
+        fleet.append(plane)
+    oracle = pairwise_clearances(fleet)
+    i_all, j_all = np.triu_indices(count, k=1)
+    for threshold in (0.0, 5.13, 7.21, 40.0):
+        i, j, clearance = close_pairs(fleet, threshold)
+        expected = np.flatnonzero(oracle < threshold)
+        assert np.array_equal(i, i_all[expected])
+        assert np.array_equal(j, j_all[expected])
+        assert np.array_equal(clearance, oracle[expected])  # bit-identical
+    assert minimum_clearance(fleet) == float(oracle.min())
+
+
+def test_close_pairs_threshold_is_strict() -> None:
+    from loom.metrics import close_pairs
+
+    first = aircraft("a", vec(0.0))
+    second = aircraft("b", vec(10.0 + 2 * 2.08))
+    _, _, at = close_pairs([first, second], 10.0)
+    _, _, above = close_pairs([first, second], 10.0 + 1e-9)
+    assert at.size == 0
+    assert above.size == 1
