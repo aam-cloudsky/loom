@@ -70,7 +70,9 @@ c_ij < 0 means the bodies overlap.
 
   d_safe = v_max·t_react + v_max²/(2·b_max)                       (repulsion range; 55.32 m for the default aircraft)
 
-  f_rep,ij = r̂_ji · 2^(−c_ij/d_safe) · [1 + (‖v_j − v_i‖/(‖v_i‖ + ‖v_j‖ + ε)) · max(0, cos θ_ij)]
+  f_rep,ij = r̂_ji · max(0, 2^(1 − c_ij/d_safe) − 1) · [1 + (‖v_j − v_i‖/(‖v_i‖ + ‖v_j‖ + ε)) · max(0, cos θ_ij)]
+
+The kernel max(0, 2^(1 − c/d_safe) − 1) equals 1 at contact and 0 at the cut-off c = d_safe, so the command is continuous when a neighbor enters or leaves the repulsion range (B2, 2026-11-11). The earlier kernel 2^(−c/d_safe) also equaled 1 at contact but 1/2 at the cut-off, a jump of a_max/2 (2.83 m/s² for the default aircraft) in one decision.
 
 where r̂_ji = (p_i − p_j)/(‖p_i − p_j‖ + ε) points from j to i (unit up to ε), cos θ_ij = r̂_ji·(v_j − v_i)/(‖r̂_ji‖·‖v_j − v_i‖ + ε), and ε = 1e-10.
 
@@ -80,7 +82,7 @@ where r̂_ji = (p_i − p_j)/(‖p_i − p_j‖ + ε) points from j to i (unit u
 - √(a_max·L) is the speed gained accelerating at a_max over L/2, which sets the velocity scale V.
 
 **Properties that matter for the results:**
-- **L is a gain scale, not a geometric bound** (decision B1). The repulsion of one neighbour is of order a_max (factor 2^(−c/d_safe) ≤ 1, times 1 + closing term), and an error of about L produces an attraction of the same size. So, against **one** neighbour in free flow, the error stays of order L. Nothing bounds ‖p − p_r‖ by L in general: repulsions of several neighbours add up, the reference can demand more than a_max or j_max allow, and decisions are discrete.
+- **L is a gain scale, not a geometric bound** (decision B1). The repulsion of one neighbour is of order a_max (kernel max(0, 2^(1 − c/d_safe) − 1) ≤ 1 for c ≥ 0, times 1 + closing term), and an error of about L produces an attraction of the same size. So, against **one** neighbour in free flow, the error stays of order L. Nothing bounds ‖p − p_r‖ by L in general: repulsions of several neighbours add up, the reference can demand more than a_max or j_max allow, and decisions are discrete.
   - *Positive example:* X1 and X2 keep e_p within their pre-registered tolerances. This is evidence for those scenarios, not a bound.
   - *Negative example (measured, A0 blocked corridor):* the lead aircraft of a jammed formation ends 6.03 m (2.9 L) ahead of its stopped reference. The aircraft behind it push it, and it comes within 1.17 m of the obstacle (an airspace loss of separation, §11).
   - **Consequence:** the safety of a compliant aircraft rests on its reference being feasible **and** on the summed repulsion staying small. The second condition fails in a jam.

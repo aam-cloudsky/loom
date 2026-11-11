@@ -220,7 +220,9 @@ class CompliantPilot(Pilot):
         relative_closing_speed = (
             normalized_relative_speed * max(0.0, cosen_theta))
 
-        return radial_direction * (
-            np.exp2(-normalized_clearance)
-            * (1.0 + relative_closing_speed)
-        )
+        # Kernel 2^(1 - c/d_safe) - 1: equal to 1 at contact, as the earlier
+        # 2^(-c/d_safe) kernel scaled to 1 there, and 0 at the cut-off, so the
+        # command is continuous when a neighbor enters or leaves d_safe.
+        kernel = max(0.0, float(np.exp2(1.0 - normalized_clearance)) - 1.0)
+
+        return radial_direction * (kernel * (1.0 + relative_closing_speed))

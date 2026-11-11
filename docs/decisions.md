@@ -296,3 +296,23 @@ Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, t
 - **Examples.**
   - *Positive:* the conformance check found that `start_mission` admits a mission without the N_av and entry-spacing checks of Assumption 12; it is listed as divergent for the author to decide.
   - *Negative:* changing the text of Assumption 12 to "entries through admission" to make the row conforming.
+
+## 6. Trust items and experiment toolset (2026-11-11)
+
+### D-18. Repulsion kernel continuous at the cut-off
+- **Decision.** The repulsion kernel of the compliant pilot is max(0, 2^(1 − c/d_safe) − 1) (option "rescaled"). It equals 1 at contact, like the earlier 2^(−c/d_safe), and 0 at c = d_safe, where the earlier kernel was ½.
+- **For (+).** The command is continuous when a neighbor enters or leaves d_safe: the earlier kernel jumped by a_max/2 (2.83 m/s²) in one decision exactly when an intruder enters the perception range, the phase the crossing study measures. The close-range scale is unchanged.
+- **Against (−).** The repulsion is weaker at every clearance between contact and d_safe (at d_safe/2: 0.414 instead of 0.707), so obstacles are approached more closely.
+- **Measured change (golden scenarios, linux-x86_64, before and after).**
+  - X1: bit-identical (one aircraft, no neighbor; the negative check).
+  - X2 sequential: minimum clearance 33.99 m unchanged; peak acceleration 3.02 to 1.97 m/s² (the jump at the cut-off removed).
+  - X2 desired gap: minimum clearance 10.13 m unchanged; peak deceleration 5.63 to 5.03 m/s².
+  - X3 (both schemes): minimum clearance to the hovering obstacle 9.59 to 9.02 m; peak deceleration 5.66 m/s² unchanged.
+  - M3 saturated, 120 s: 11 completions unchanged; minimum clearance 10.62 to 10.69 m; peak deceleration 5.66 to 4.78 m/s²; no overlap, no floor intrusion, before or after.
+- **Rejected.**
+  - Shifted kernel 2^(−c/d_safe) − ½: zero at the cut-off but ½ at contact, so the close-range repulsion halves.
+  - A taper only near d_safe: continuous, but adds a second length to the pilot law.
+- **Examples.**
+  - (+) A neighbor at c = d_safe − 10⁻⁹ m and one at d_safe + 10⁻⁹ m give commands that differ by less than 10⁻⁹ m/s².
+  - (−) The earlier kernel: the same two positions differ by 2.83 m/s².
+
