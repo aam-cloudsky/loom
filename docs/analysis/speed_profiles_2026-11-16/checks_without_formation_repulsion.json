@@ -1,0 +1,23 @@
+{
+  "aircraft_sampled": 139,
+  "max_speed_mps": 6.830561397754533,
+  "min_speed_mps": 4.835624848669278,
+  "min_reference_speed_mps": 4.76317791399966,
+  "v_max_mps": 20.0,
+  "max_speed_change_mps2": 2.173974087332482,
+  "a_max_mps2": 5.6618720173484425,
+  "entry_speed_range_mps": [
+    5.0,
+    5.0
+  ],
+  "v_min_mps": 5.0,
+  "operating_speed_mps": 6.645673112593844,
+  "first_aircraft_max_deviation_from_v_ref_mps": 1.0075499614158492,
+  "max_reference_speed_above_v_ref_mps": 0.9253375564770145,
+  "cruise_reference_speed_mean_mps": 5.322516553121634,
+  "min_reference_gap_m": 14.756921583850977,
+  "floor_slot_m": 11.367750362724372,
+  "max_tracking_error_m": 0.4319577075988832,
+  "max_lateral_offset_m": 0.0,
+  "half_width_minus_radius_m": 2.92
+}
