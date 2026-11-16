@@ -2,7 +2,7 @@
 
     uv run python experiments/reserve_under_crossings/speed_profiles.py \
         [--study experiments/reserve_under_crossings/study_500m.yaml] \
-        [--reserve 0.2] [--duration 400] [--out <folder>]
+        [--reserves 0 0.1 ... 0.9] [--duration 400] [--jobs 2] [--out <folder>]
 
 Runs the lane with saturated demand and no intruder, samples every aircraft
 and its reference particle at every decision boundary, and writes:
@@ -284,17 +284,14 @@ def figures(
     plt.close(fig)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Speed profiles without intruders")
-    parser.add_argument("--study", default=str(HERE / "study_500m.yaml"))
-    parser.add_argument("--reserve", type=float, default=0.2)
-    parser.add_argument("--duration", type=float, default=400.0)
-    parser.add_argument("--out", default=str(HERE / "runs" / "speed_profiles"))
-    args = parser.parse_args()
-    out = Path(args.out) / f"R{args.reserve:.2f}"
-    out.mkdir(parents=True, exist_ok=True)
+def run_one(
+    study_path: str, reserve: float, duration: float, root: str
+) -> dict[str, Any]:
+    """Simulate one reserve, write samples, checks and figures; return the checks."""
 
-    result = simulate(load_study(Path(args.study)), args.reserve, args.duration)
+    out = Path(root) / f"R{reserve:.2f}"
+    out.mkdir(parents=True, exist_ok=True)
+    result = simulate(load_study(Path(study_path)), reserve, duration)
     rows, lane, plane = result["rows"], result["lane"], result["probe"]
     with (out / "samples.csv").open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
@@ -302,10 +299,142 @@ def main() -> int:
         writer.writerows(rows)
     tracks = by_aircraft(rows)
     report = checks(tracks, lane, plane, result["sim"].config.decision_dt)
+    report["reserve"] = reserve
     (out / "checks.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
-    figures(tracks, lane, plane, args.reserve, out)
-    print(f"figures in {out}")
+    figures(tracks, lane, plane, reserve, out)
+    return report
+
+
+def read_tracks(folder: Path) -> dict[str, dict[str, np.ndarray]]:
+    with (folder / "samples.csv").open(newline="") as handle:
+        rows = [
+            {k: (v if k == "aircraft" else float(v)) for k, v in row.items()}
+            for row in csv.DictReader(handle)
+        ]
+    return by_aircraft(rows)
+
+
+def compare(study_path: str, reserves: list[float], root: Path) -> None:
+    """Small multiples of the speed profiles over R and a summary against R."""
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    study = load_study(Path(study_path))
+    reports = [
+        json.loads((root / f"R{r:.2f}" / "checks.json").read_text()) for r in reserves
+    ]
+    columns = 5
+    rows_n = -(-len(reserves) // columns)
+    for key, who, name in (
+        ("speed", "aircraft", "speed_vs_position_all_R.png"),
+        ("reference_speed", "reference", "reference_speed_vs_position_all_R.png"),
+    ):
+        fig, axes = plt.subplots(
+            rows_n,
+            columns,
+            figsize=(3.4 * columns, 3.0 * rows_n),
+            sharex=True,
+            squeeze=False,
+        )
+        position = "progress" if key == "speed" else "reference_progress"
+        for ax, reserve in zip(axes.flat, reserves, strict=False):
+            config = world_for(study, reserve)
+            _sim, corridors = loom.build_simulation(config.world)
+            lane = next(iter(corridors.values())).lanes[0]
+            plane = loom.make_aircraft(config.world, "probe")
+            tracks = read_tracks(root / f"R{reserve:.2f}")
+            for track in tracks.values():
+                ax.plot(track[position], track[key], color="0.7", lw=0.5)
+            lead = tracks[min(tracks)]
+            ax.plot(lead[position], lead[key], color="C0", lw=1.2)
+            x = np.linspace(0.0, lane.length, 1001)
+            ax.plot(x, planned_speed(x, lane, plane), "k--", lw=1.0)
+            ax.axhline(lane.min_speed, color="C3", lw=0.7, ls=":")
+            ax.set_title(
+                f"R = {reserve:.1f}, v_op = {lane.operating_speed:.2f} m/s", fontsize=9
+            )
+            ax.set_ylim(0.0, 22.0)
+            ax.grid(alpha=0.3)
+        for ax in axes.flat[len(reserves) :]:
+            ax.axis("off")
+        for ax in axes[:, 0]:
+            ax.set_ylabel(f"{who} speed (m/s)")
+        for ax in axes[-1, :]:
+            ax.set_xlabel("position (m)")
+        fig.suptitle(
+            f"{who.capitalize()} speed against position for each reserve "
+            "(gray: every aircraft; blue: the first; dashed: v_ref(x); dotted: v_min)"
+        )
+        fig.tight_layout()
+        fig.savefig(root / name, dpi=140)
+        plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(8, 4.8))
+    rs = [r["reserve"] for r in reports]
+    ax.plot(
+        rs,
+        [r["operating_speed_mps"] for r in reports],
+        "k--",
+        marker="o",
+        label="v_op (design)",
+    )
+    ax.plot(
+        rs,
+        [r["cruise_reference_speed_mean_mps"] for r in reports],
+        marker="o",
+        label="cruise speed of the references (mean, 30 to 60 % of the lane)",
+    )
+    ax.plot(
+        rs,
+        [r["max_speed_mps"] for r in reports],
+        marker="^",
+        label="maximum aircraft speed",
+    )
+    ax.plot(
+        rs,
+        [r["min_speed_mps"] for r in reports],
+        marker="v",
+        label="minimum aircraft speed",
+    )
+    ax.axhline(reports[0]["v_min_mps"], color="C3", lw=0.8, ls=":", label="v_min")
+    ax.set(xlabel="capacity reserve R", ylabel="speed (m/s)")
+    ax.set_title("Speeds of the undisturbed lane against the reserve")
+    ax.legend(fontsize=8)
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(root / "speeds_against_R.png", dpi=140)
+    plt.close(fig)
+    (root / "checks_all_R.json").write_text(json.dumps(reports, indent=2))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Speed profiles without intruders")
+    parser.add_argument("--study", default=str(HERE / "study_500m.yaml"))
+    parser.add_argument("--reserves", type=float, nargs="+", default=[0.2])
+    parser.add_argument("--duration", type=float, default=400.0)
+    parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--out", default=str(HERE / "runs" / "speed_profiles"))
+    args = parser.parse_args()
+    root = Path(args.out)
+    if args.jobs > 1:
+        from joblib import Parallel, delayed  # type: ignore[import-untyped]
+
+        reports = Parallel(n_jobs=args.jobs)(
+            delayed(run_one)(args.study, r, args.duration, str(root))
+            for r in args.reserves
+        )
+    else:
+        reports = [
+            run_one(args.study, r, args.duration, str(root)) for r in args.reserves
+        ]
+    for report in reports:
+        print(json.dumps(report))
+    if len(args.reserves) > 1:
+        compare(args.study, list(args.reserves), root)
+    print(f"figures in {root}")
     return 0
 
 
