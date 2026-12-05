@@ -32,15 +32,21 @@ jobs:
           enable-cache: true
 
       - name: Install
+        id: install
         run: uv sync --locked --group dev --extra experiments --python ${{ matrix.python }}
 
+      # Each check runs even when an earlier one failed, so that one run
+      # reports every problem; none runs if the installation failed.
       - name: Ruff
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync ruff check src tests examples
 
       - name: Mypy
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync mypy
 
       - name: Tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync pytest
 
   # The golden masters are recorded for darwin-arm64-py3.14-numpy2.5.3 only
