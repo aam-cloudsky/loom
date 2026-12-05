@@ -65,6 +65,8 @@ uv run --group examples python examples/x1/view.py   # the same run in the inter
 uv run pytest && uv run mypy && uv run ruff check src tests examples
 ```
 
+The same checks run on every push and pull request, on Linux, with the golden masters on macOS (`.github/workflows/ci.yml`; see `docs/testing.md`).
+
 
 ## What exists, what is known not to work, what is planned
 
