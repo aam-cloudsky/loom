@@ -17,11 +17,19 @@ from loom.config import (
 from loom.metrics import TrafficRecorder
 from loom.models.aircraft import Aircraft, AircraftId
 from loom.models.corridor import Corridor
+from loom.models.crossing import Crossing
 from loom.models.formation import Formation
 from loom.models.lane import NO_SPEED_CAP, Lane
-from loom.models.mission import Mission, Missions, lane_of, reference_of
+from loom.models.mission import (
+    Mission,
+    Missions,
+    lane_of,
+    reference_of,
+    tracking_error,
+)
 from loom.models.pilot.base import Pilot
 from loom.models.pilot.compliant import CompliantPilot
+from loom.models.pilot.null import NullPilot
 from loom.models.quantities import Acceleration, Position, Speed, Time, Velocity
 from loom.models.reference_particle import ReferenceParticle
 from loom.models.registry import AircraftRegistry
@@ -61,6 +69,7 @@ from loom.simulation.simulation import (
     decision_interval,
     run,
 )
+from loom.simulation.state import restore, snapshot
 
 __all__ = [
     "NO_SPEED_CAP",
@@ -73,6 +82,7 @@ __all__ = [
     "CompliantPilot",
     "ConfigError",
     "Corridor",
+    "Crossing",
     "DispatchPolicy",
     "FloorIntrusion",
     "Formation",
@@ -83,6 +93,7 @@ __all__ = [
     "Mission",
     "Missions",
     "Neighborhood",
+    "NullPilot",
     "Observer",
     "OriginQueue",
     "Overlap",
@@ -115,8 +126,11 @@ __all__ = [
     "make_aircraft",
     "occupies",
     "reference_of",
+    "restore",
     "run",
     "slot",
+    "snapshot",
     "speed_for_slot",
     "start_mission",
+    "tracking_error",
 ]

@@ -80,6 +80,24 @@ class Lane:
             self.destiny - self.origin
         ) / self.length
 
+    def progress(self, position: np.ndarray) -> float:
+        """Longitudinal coordinate of a point along the axis, from the origin."""
+
+        return float(np.dot(position - self.origin, self.direction))
+
+    def lateral_offset(self, position: np.ndarray) -> float:
+        """Distance of a point from the lane axis (perpendicular)."""
+
+        displacement = position - self.origin
+        along = float(np.dot(displacement, self.direction))
+        return float(np.linalg.norm(displacement - self.direction * along))
+
+    def contains_body(self, position: np.ndarray, radius: float) -> bool:
+        """Whether a body of ``radius`` centered at ``position`` lies entirely
+        inside the lane's lateral extent (lane containment)."""
+
+        return self.lateral_offset(position) + radius <= self.width / 2.0
+
     def capacity(self, profile: AircraftProfile) -> LaneCapacity:
         """Return the lane's derived capacity for the simulation's aircraft."""
 

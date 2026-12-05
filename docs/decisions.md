@@ -63,6 +63,7 @@ Full discussions are kept outside the repository, in `references/raw/discussions
 | D-14 | 2026-10-17 | Keep this decision history, in this format | active | §3 |
 | D-15 | 2026-10-17 | Default c_min = floor clearance less one tracking length; losses also reported as onset events | active | §3 |
 | D-16 | 2026-11-09 | Domain invariants: min_speed > 0, b_max ≤ a_max, c_min ≥ 0 | active | §4 |
+| D-17 | 2026-11-09 | `model.md` is the normative model and method; `model_conformance.md` maps it to the code | active | §5 |
 
 ## 3. Decisions of the third review round (2026-10-17)
 
@@ -278,3 +279,52 @@ Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, t
   - (−) `min_speed: 0` in a YAML file fails at load with `ConfigError` naming `lanes[0].min_speed`.
   - (−) b_max = 6.5 m/s² with a_max = 4.25 m/s² fails at load with `ConfigError` naming `aircraft.b_max` and both values.
   - (+) Two hovering aircraft of radius 10 m: the D-15 value is about −2.79 m, so c_min = 0 with the flag set, and a 1 m body overlap counts as a collision and an airspace loss.
+
+## 5. Model documentation (2026-11-09)
+
+### D-17. `model.md` is the normative model and method
+- **Decision.** `docs/model.md` ("Loom: model and method") describes, in the register of the methods section of a scientific article, the model Loom must implement: entities, assumptions, equations, capacity and admission, safety measures, invariants, verification and limitations. It is the reader's entry point. It is independent of the project's history: no decision ids, issue numbers, commit hashes or internal paths in its body, and the literature is cited where a construct comes from. `docs/model_conformance.md` maps every anchor of `model.md` (assumptions, equations, claims) to the implementing functions and the tests, with a verdict (conforming, unproven, divergent) and the commit checked. `docs/equations.md` remains the equation reference with implementation detail. `tests/test_model_doc.py` asserts every printed number of `model.md` against the code.
+- **For (+).**
+  - The code is checked against the author's intent, not the reverse: a divergence is a finding for the author (the text or the code is wrong), never a silent edit.
+  - One document a reviewer of the thesis can read without the code.
+  - Printed numbers cannot drift from the code.
+- **Against (−).** Two documents to keep in step with the code (`model.md` for intent, `model_conformance.md` for the mapping), and the conformance table must be re-checked after every model change.
+- **Trade-offs.** Implementation detail (tolerances, function names, iteration counts) stays out of `model.md` and lives in `equations.md` and `model_conformance.md`.
+- **Rejected.**
+  - Traceability tags inside `model.md`: they make the method read like a code index.
+  - Describing the code as it is: it would make the text follow the code instead of checking it.
+- **Examples.**
+  - *Positive:* the conformance check found that `start_mission` admits a mission without the N_av and entry-spacing checks of Assumption 12; it is listed as divergent for the author to decide.
+  - *Negative:* changing the text of Assumption 12 to "entries through admission" to make the row conforming.
+
+## 6. Trust items and experiment toolset (2026-11-11)
+
+### D-18. Repulsion kernel continuous at the cut-off
+- **Decision.** The repulsion kernel of the compliant pilot is max(0, 2^(1 − c/d_safe) − 1) (option "rescaled"). It equals 1 at contact, like the earlier 2^(−c/d_safe), and 0 at c = d_safe, where the earlier kernel was ½.
+- **For (+).** The command is continuous when a neighbor enters or leaves d_safe: the earlier kernel jumped by a_max/2 (2.83 m/s²) in one decision exactly when an intruder enters the perception range, the phase the crossing study measures. The close-range scale is unchanged.
+- **Against (−).** The repulsion is weaker at every clearance between contact and d_safe (at d_safe/2: 0.414 instead of 0.707), so obstacles are approached more closely.
+- **Measured change (golden scenarios, linux-x86_64, before and after).**
+  - X1: bit-identical (one aircraft, no neighbor; the negative check).
+  - X2 sequential: minimum clearance 33.99 m unchanged; peak acceleration 3.02 to 1.97 m/s² (the jump at the cut-off removed).
+  - X2 desired gap: minimum clearance 10.13 m unchanged; peak deceleration 5.63 to 5.03 m/s².
+  - X3 (both schemes): minimum clearance to the hovering obstacle 9.59 to 9.02 m; peak deceleration 5.66 m/s² unchanged.
+  - M3 saturated, 120 s: 11 completions unchanged; minimum clearance 10.62 to 10.69 m; peak deceleration 5.66 to 4.78 m/s²; no overlap, no floor intrusion, before or after.
+- **Golden masters recorded again (2026-12-05).** The masters of `darwin-arm64-py3.14-numpy2.5.3` were recorded at `60a490f`, before this decision. Before the new recording, X1 passed and exactly the other five scenarios failed. They were recorded again at `57dc1ee`: X1 is bit-identical (same SHA-256), the other five changed, and no scenario has an overlap or a floor intrusion.
+- **Rejected.**
+  - Shifted kernel 2^(−c/d_safe) − ½: zero at the cut-off but ½ at contact, so the close-range repulsion halves.
+  - A taper only near d_safe: continuous, but adds a second length to the pilot law.
+- **Examples.**
+  - (+) A neighbor at c = d_safe − 10⁻⁹ m and one at d_safe + 10⁻⁹ m give commands that differ by less than 10⁻⁹ m/s².
+  - (−) The earlier kernel: the same two positions differ by 2.83 m/s².
+
+### D-19. Experiment toolset inside Loom (`loom.experiments`); Heddle retired
+- **Decision.** The experiment toolset is the subpackage `src/loom/experiments/` (seeds, processes, measures, sinks, checkpoint, callbacks, runner, grid); concrete studies live in `experiments/<study>/`. The core never imports `loom.experiments` and holds no randomness; `tests/test_layers.py` enforces both. Heddle, planned as a separate package between SkyWeaver and Loom, is retired; SkyWeaver calls the Loom API directly. Heavy dependencies are optional extras (`experiments`: joblib, pandas, pyarrow; `tensorboard`: tensorboardX).
+- **For (+).** One package and one test suite; the rule "Loom executes and measures, the experiment decides" is a module dependency rule, which holds inside one package (Layers pattern, Buschmann et al., 1996). Heddle had no code and no consumer other than this study.
+- **Against (−).** Loom's scope widens from simulator to simulator plus experiment toolset; `architecture.md` §1.1 ("experiment repositories import Loom") is superseded for studies.
+- **Rejected.** A separate Heddle package now (no second consumer); keeping studies in `examples/` (examples are verification and demos).
+- **Examples.** (+) `loom.experiments.runner.Run(study, cell, root).execute()` resumes an interrupted cell from its checkpoint with identical results. (−) A module of `src/loom/models` importing `loom.experiments.seeds` fails `tests/test_layers.py`.
+
+### D-20. Lane of the crossing study: 5000 m × 10 m
+- **Decision.** The crossing study uses a lane of 5000 m and 10 m (`docs/model.md` §3.2): the length follows the range of the cargo multirotor (about 16 km at full payload), the width is a round value above twice the 4.17 m diameter. A 500 m variant (`study_500m.yaml`) serves pipeline checks and preliminary curves while the Python core is too slow for the full lane (`docs/analysis/performance_2026-11-11.md`).
+- **Consequence.** With w = 10 m the critical speed exceeds the intruder's maximum (20 m/s) for R ≤ 0.4.
+

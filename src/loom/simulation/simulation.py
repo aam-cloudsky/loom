@@ -143,6 +143,29 @@ class Simulation:
         if len({id(lane) for lane in lanes}) != len(lanes):
             raise ValueError("A lane belongs to more than one corridor entry")
 
+    def state(self) -> bytes:
+        """This simulation alone, serialized (``loom.snapshot``).
+
+        Objects that share references with the simulation (queues, recorders,
+        processes) must be saved together with it: use ``loom.snapshot``.
+        """
+
+        from loom.simulation.state import snapshot
+
+        return snapshot(self)
+
+    @classmethod
+    def from_state(cls, data: bytes) -> "Simulation":
+        """Rebuild a simulation saved by ``state``."""
+
+        from loom.simulation.state import restore
+
+        objects = restore(data)
+        if len(objects) != 1 or not isinstance(objects[0], cls):
+            raise TypeError("the snapshot does not hold a single Simulation")
+        simulation: Simulation = objects[0]
+        return simulation
+
     @property
     def time(self) -> float:
         """Return the simulation time in seconds (independent of wall clock)."""

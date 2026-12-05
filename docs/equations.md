@@ -54,7 +54,7 @@ Velocity is never clipped after integration.
 
 ## 4. Clearance
 
-`nodes/aircraft_motion/neighborhood.py` (FR-W4); also `metrics.pairwise_clearances`.
+`nodes/aircraft_motion/neighborhood.py` (FR-W4); also `metrics.close_pairs` and `metrics.minimum_clearance` (k-d tree, used by the recorder), with `metrics.pairwise_clearances` (all pairs) kept as their test oracle.
 
   c_ij = ‖p_i − p_j‖ − r_i − r_j
 
@@ -70,7 +70,9 @@ c_ij < 0 means the bodies overlap.
 
   d_safe = v_max·t_react + v_max²/(2·b_max)                       (repulsion range; 55.32 m for the default aircraft)
 
-  f_rep,ij = r̂_ji · 2^(−c_ij/d_safe) · [1 + (‖v_j − v_i‖/(‖v_i‖ + ‖v_j‖ + ε)) · max(0, cos θ_ij)]
+  f_rep,ij = r̂_ji · max(0, 2^(1 − c_ij/d_safe) − 1) · [1 + (‖v_j − v_i‖/(‖v_i‖ + ‖v_j‖ + ε)) · max(0, cos θ_ij)]
+
+The kernel max(0, 2^(1 − c/d_safe) − 1) equals 1 at contact and 0 at the cut-off c = d_safe, so the command is continuous when a neighbor enters or leaves the repulsion range (B2, 2026-11-11). The earlier kernel 2^(−c/d_safe) also equaled 1 at contact but 1/2 at the cut-off, a jump of a_max/2 (2.83 m/s² for the default aircraft) in one decision.
 
 where r̂_ji = (p_i − p_j)/(‖p_i − p_j‖ + ε) points from j to i (unit up to ε), cos θ_ij = r̂_ji·(v_j − v_i)/(‖r̂_ji‖·‖v_j − v_i‖ + ε), and ε = 1e-10.
 
@@ -80,7 +82,7 @@ where r̂_ji = (p_i − p_j)/(‖p_i − p_j‖ + ε) points from j to i (unit u
 - √(a_max·L) is the speed gained accelerating at a_max over L/2, which sets the velocity scale V.
 
 **Properties that matter for the results:**
-- **L is a gain scale, not a geometric bound** (decision B1). The repulsion of one neighbour is of order a_max (factor 2^(−c/d_safe) ≤ 1, times 1 + closing term), and an error of about L produces an attraction of the same size. So, against **one** neighbour in free flow, the error stays of order L. Nothing bounds ‖p − p_r‖ by L in general: repulsions of several neighbours add up, the reference can demand more than a_max or j_max allow, and decisions are discrete.
+- **L is a gain scale, not a geometric bound** (decision B1). The repulsion of one neighbor is of order a_max (kernel max(0, 2^(1 − c/d_safe) − 1) ≤ 1 for c ≥ 0, times 1 + closing term), and an error of about L produces an attraction of the same size. So, against **one** neighbor in free flow, the error stays of order L. Nothing bounds ‖p − p_r‖ by L in general: repulsions of several neighbors add up, the reference can demand more than a_max or j_max allow, and decisions are discrete.
   - *Positive example:* X1 and X2 keep e_p within their pre-registered tolerances. This is evidence for those scenarios, not a bound.
   - *Negative example (measured, A0 blocked corridor):* the lead aircraft of a jammed formation ends 6.03 m (2.9 L) ahead of its stopped reference. The aircraft behind it push it, and it comes within 1.17 m of the obstacle (an airspace loss of separation, §11).
   - **Consequence:** the safety of a compliant aircraft rests on its reference being feasible **and** on the summed repulsion staying small. The second condition fails in a jam.
@@ -201,8 +203,22 @@ Further rules:
   - *Negative example:* the earlier definition, which counted only consecutive missions of one corridor. A cooperative aircraft 1 m from a non-cooperative one gave zero losses (second external review, point 3).
 - **mean travel speed:** Σ (L − s_first) / Σ (t_removed − t_first), from the mission's first sample to its removal boundary; the distance is to the arrival line, not the path flown;
 - entry and completion times are stamped at the decision boundary where the mission starts or is removed.
+- **records** (2026-11-11): every onset is also appended to `TrafficRecorder.events` as a `SafetyEvent(time, kind, first, second, value, position)`, kind `collision`, `airspace_loss` or `formation_loss`, with the clearance (or the formation gap) and the midpoint of the two centers; `collision_events` counts collision onsets. Mean speed and occupancy are running statistics (`RunningStat`, Welford), so the recorder's memory does not grow with the number of samples; the summary keys are unchanged and the means equal the earlier `np.mean` up to rounding in the last bits;
+- **cost:** the airspace and collision pairs come from `close_pairs` and the minimum from `minimum_clearance` (k-d tree, O(N log N + k) per sample), equal to the all-pairs computation.
 
 **Analytical baselines used in M3:** N_max, N_av, s, v_op; the design flow 3600·v_op/s; the flow peak 3600·v\*/slot(v\*) with v\* = max(√(4rb), v_min).
+
+## 11b. Crossing geometry (2026-11-11)
+
+`models/crossing.py::Crossing(lane, at, distance)`. The path of a non-compliant aircraft is horizontal and orthogonal to the lane axis at the axis point p_c = o + at·L·û (0 < at < 1):
+
+  n̂ = (ẑ × û)/‖ẑ × û‖,   A = p_c − distance·n̂,   B = p_c + distance·n̂,   distance > w/2
+
+A body of radius r on the path occupies the lane volume while its center is within w/2 + r of the axis (§9), so it blocks the lane over
+
+  B_len = w + 2r   (14.16 m for w = 10 m and the default aircraft),   T_b = B_len / v
+
+`beyond_perception(d_safe, r)` holds when distance > d_safe + 2r + w/2: A and B are outside the repulsion range of every aircraft inside the lane (64.48 m for w = 10 m). The distance is absolute, not a multiple of w: with w = 10 m a multiple such as 1.5·w/2 would place A inside the perception region.
 
 ## 12. Relation to the legacy equations
 

@@ -180,3 +180,73 @@ def test_invariants_catch_a_mismatched_registry_key() -> None:
     sim.registry.aircraft["b"] = aircraft("a")
     with pytest.raises(InvariantViolation):
         check_invariants(sim.registry, sim.missions, sim.corridors)
+
+
+# --- B1: coincident references are rejected ---------------------------------
+
+
+def _floor() -> float:
+    """slot(v_min) of the default helper aircraft on the helper lane."""
+
+    from helpers import A_MAX
+
+    return 2 * 2.08 + 5.0 * 1.0 + 25.0 / (2.0 * A_MAX)
+
+
+def test_start_mission_rejects_a_reference_at_the_same_progress() -> None:
+    sim = simulation()
+    start_mission(sim.registry, sim.missions, aircraft("a"), sim.corridors[0], 100.0)
+    second = aircraft("b")
+    with pytest.raises(ValueError, match="closer than slot"):
+        start_mission(sim.registry, sim.missions, second, sim.corridors[0], 100.0)
+    assert "b" not in sim.missions
+    assert "b" not in sim.registry.aircraft  # atomic: nothing changed
+
+
+def test_start_mission_rejects_inside_the_floor_ahead_and_behind() -> None:
+    sim = simulation()
+    start_mission(sim.registry, sim.missions, aircraft("a"), sim.corridors[0], 100.0)
+    floor = _floor()
+    for name, progress in (
+        ("ahead", 100.0 + floor - 1e-6),
+        ("behind", 100.0 - floor + 1e-6),
+    ):
+        with pytest.raises(ValueError, match="closer than slot"):
+            start_mission(
+                sim.registry, sim.missions, aircraft(name), sim.corridors[0], progress
+            )
+
+
+def test_start_mission_accepts_exactly_the_floor() -> None:
+    sim = simulation()
+    start_mission(sim.registry, sim.missions, aircraft("a"), sim.corridors[0], 100.0)
+    floor = _floor()
+    start_mission(
+        sim.registry, sim.missions, aircraft("b"), sim.corridors[0], 100.0 + floor
+    )
+    start_mission(
+        sim.registry, sim.missions, aircraft("c"), sim.corridors[0], 100.0 - floor
+    )
+    assert {"a", "b", "c"} <= set(sim.missions)
+
+
+def test_floor_uses_the_follower_reaction_and_braking() -> None:
+    """The follower's t_react and b_max set the floor, ahead and behind."""
+
+    from helpers import A_MAX
+
+    sim = simulation()
+    start_mission(sim.registry, sim.missions, aircraft("lead"), sim.corridors[0], 100.0)
+    default_floor = _floor()
+    slow = aircraft("slow")
+    slow.t_react = 3.0  # floor 2r + 3 v_min + v_min^2 / 2b = 21.37 m behind
+    with pytest.raises(ValueError, match="closer than slot"):
+        start_mission(
+            sim.registry, sim.missions, slow, sim.corridors[0], 100.0 - default_floor
+        )
+    ahead = aircraft("ahead")
+    ahead.t_react = 3.0  # ahead: the existing aircraft follows, its floor holds
+    start_mission(
+        sim.registry, sim.missions, ahead, sim.corridors[0], 100.0 + default_floor
+    )
+    assert default_floor < 2 * 2.08 + 3.0 * 5.0 + 25.0 / (2.0 * A_MAX)

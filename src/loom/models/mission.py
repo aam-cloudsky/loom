@@ -11,6 +11,8 @@ the reference); it is not stored.
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+import numpy as np
+
 from loom.models.aircraft import Aircraft, AircraftId
 from loom.models.corridor import Corridor
 from loom.models.lane import Lane
@@ -56,3 +58,9 @@ def lane_of(mission: Mission) -> Lane:
         )
 
     return lanes[0]
+
+
+def tracking_error(mission: Mission) -> float:
+    """Distance between the aircraft and its reference particle (compliance)."""
+
+    return float(np.linalg.norm(mission.aircraft.position - mission.reference.position))

@@ -36,7 +36,7 @@ seeing results turns a test into a fit.
 | `x1/` | Does one aircraft track its reference? | pass (since the pilot decision; failed before, `docs/analysis/x1_compliant_pilot.md`) |
 | `x2/` | Do two compliant aircraft keep separation? | pass (both cases) |
 | `x3/` | Does a reference stop behind a hovering aircraft, wait, and resume when it leaves? | pass (stops at slot(v_min) = 11.37 m; both schemes, both cases) |
-| `m3_flow/` | How much traffic does the corridor carry? | measurement: saturates near 1080 aircraft/h (admission by space), no loss of separation of either kind |
+| `m3_flow/` | How much traffic does the corridor carry? | measurement: saturates near 1140 aircraft/h after D-18 (1080 before), admission by space; no loss of separation of either kind |
 
 **Tests and results are different evidence** (`docs/testing.md`).
 `tests/test_examples.py` checks that each example runs and that its

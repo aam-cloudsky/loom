@@ -19,7 +19,8 @@ Safety definitions (FR-E5), used by every metric:
   every physics step is checked when ``SimulationConfig.detect_overlaps`` is
   on (``Simulation.overlaps``, FR-W5);
 * **minimum clearance**: the smallest surface-to-surface clearance between
-  any two active aircraft over all samples (all pairs, no cut-off);
+  any two active aircraft over all samples (exact over all pairs, no
+  cut-off; computed by ``minimum_clearance`` from a k-d tree);
 * **formation loss of separation** (operational): two consecutive aircraft
   of the same lane formation (missions ordered by progress) whose
   longitudinal centre-to-centre gap is below the follower's separation slot,
@@ -57,11 +58,67 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 
 import numpy as np
+from scipy.spatial import cKDTree  # type: ignore
 
 from loom.models.aircraft import Aircraft, AircraftId
 from loom.models.mission import Mission, lane_of
 from loom.models.separation import slot
 from loom.simulation.simulation import Simulation
+
+
+@dataclass
+class RunningStat:
+    """Count, mean, variance and maximum of a stream, in constant memory.
+
+    Welford's update (Welford, *Technometrics* 4(3), 1962): numerically
+    stable, one pass. The mean equals ``np.mean`` of the same values up to
+    rounding in the last bits.
+    """
+
+    count: int = 0
+    mean: float = 0.0
+    m2: float = 0.0
+    maximum: float = -np.inf
+
+    def add(self, value: float) -> None:
+        self.count += 1
+        delta = value - self.mean
+        self.mean += delta / self.count
+        self.m2 += delta * (value - self.mean)
+        self.maximum = max(self.maximum, value)
+
+    @property
+    def variance(self) -> float | None:
+        """Sample variance, or None with fewer than two values."""
+
+        return self.m2 / (self.count - 1) if self.count > 1 else None
+
+
+@dataclass(frozen=True)
+class SafetyEvent:
+    """Onset of a safety event between two aircraft, at a decision boundary.
+
+    ``kind`` is ``"collision"`` (surface clearance < 0), ``"airspace_loss"``
+    (clearance < c_min) or ``"formation_loss"`` (longitudinal gap below the
+    follower's slot; ``value`` is then the gap, otherwise the clearance).
+    ``first`` and ``second`` are sorted ids, except for a formation loss,
+    where they are the follower and the leader. ``position`` is the midpoint
+    of the two centers.
+    """
+
+    time: float
+    kind: str
+    first: AircraftId
+    second: AircraftId
+    value: float
+    position: tuple[float, float, float]
+
+
+def _midpoint(a: Aircraft, b: Aircraft) -> tuple[float, float, float]:
+    middle = (
+        np.asarray(a.position, dtype=float) + np.asarray(b.position, dtype=float)
+    ) / 2.0
+    return (float(middle[0]), float(middle[1]), float(middle[2]))
 
 
 @dataclass
@@ -81,12 +138,15 @@ class TrafficRecorder:
     airspace_loss_events: int = 0
     separation_minimum: float | None = None
     separation_minimum_clamped: bool = field(default=False, init=False)
-    occupancy_samples: list[int] = field(default_factory=list)
-    speed_samples: list[float] = field(default_factory=list)
+    occupancy: RunningStat = field(default_factory=RunningStat)
+    speed: RunningStat = field(default_factory=RunningStat)
+    events: list[SafetyEvent] = field(default_factory=list)
+    collision_events: int = 0
     samples: int = 0
     _previous: set[AircraftId] = field(default_factory=set)
     _formation_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
     _airspace_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
+    _collision_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         if self.separation_minimum is not None and not self.separation_minimum >= 0.0:
@@ -111,26 +171,46 @@ class TrafficRecorder:
         self.samples += 1
 
         active = sim.registry.active()
-        self.occupancy_samples.append(len(current))
-        self.speed_samples.extend(
-            float(np.linalg.norm(a.velocity)) for a in current_aircraft(sim)
-        )
+        self.occupancy.add(len(current))
+        for plane in current_aircraft(sim):
+            self.speed.add(float(np.linalg.norm(plane.velocity)))
 
-        clearances = pairwise_clearances(active)
-        if clearances.size:
-            self.collisions += int(np.count_nonzero(clearances < 0.0))
-            self.min_clearance = min(self.min_clearance, float(clearances.min()))
+        if len(active) >= 2:
+            self.min_clearance = min(self.min_clearance, minimum_clearance(active))
             minimum = self.airspace_separation_minimum(active)
-            i, j = np.triu_indices(len(active), k=1)
-            breached = np.flatnonzero(clearances < minimum)
-            self.airspace_losses_of_separation += int(breached.size)
-            pairs = {
-                tuple(sorted((active[i[k]].id, active[j[k]].id))) for k in breached
-            }
+            i, j, clearances = close_pairs(active, minimum)
+            self.collisions += int(np.count_nonzero(clearances < 0.0))
+            self.airspace_losses_of_separation += int(clearances.size)
+            pairs: set[tuple[AircraftId, AircraftId]] = set()
+            touching: set[tuple[AircraftId, AircraftId]] = set()
+            for a, b, value in zip(
+                i.tolist(), j.tolist(), clearances.tolist(), strict=True
+            ):
+                first, second = sorted((active[a].id, active[b].id))
+                pair = (first, second)
+                pairs.add(pair)
+                where = _midpoint(active[a], active[b])
+                if pair not in self._airspace_breaches:
+                    self.events.append(
+                        SafetyEvent(
+                            sim.time, "airspace_loss", first, second, value, where
+                        )
+                    )
+                if value < 0.0:
+                    touching.add(pair)
+                    if pair not in self._collision_breaches:
+                        self.events.append(
+                            SafetyEvent(
+                                sim.time, "collision", first, second, value, where
+                            )
+                        )
             self.airspace_loss_events += len(pairs - self._airspace_breaches)
+            self.collision_events += len(touching - self._collision_breaches)
             self._airspace_breaches = pairs
+            self._collision_breaches = touching
         else:
             self._airspace_breaches = set()
+            self._collision_breaches = set()
 
         formation_pairs: set[tuple[AircraftId, AircraftId]] = set()
         formations: dict[int, list[Mission]] = {}
@@ -152,6 +232,17 @@ class TrafficRecorder:
                 if gap < needed:
                     self.formation_losses_of_separation += 1
                     formation_pairs.add((f.id, lead.id))
+                    if (f.id, lead.id) not in self._formation_breaches:
+                        self.events.append(
+                            SafetyEvent(
+                                sim.time,
+                                "formation_loss",
+                                f.id,
+                                lead.id,
+                                gap,
+                                _midpoint(f, lead),
+                            )
+                        )
         self.formation_loss_events += len(formation_pairs - self._formation_breaches)
         self._formation_breaches = formation_pairs
 
@@ -216,9 +307,7 @@ class TrafficRecorder:
             "mean_travel_speed_mps": (
                 sum(d for d, _ in travelled) / total_time if total_time > 0 else None
             ),
-            "mean_instant_speed_mps": (
-                float(np.mean(self.speed_samples)) if self.speed_samples else None
-            ),
+            "mean_instant_speed_mps": self.speed.mean if self.speed.count else None,
             "min_clearance_m": None
             if np.isinf(self.min_clearance)
             else self.min_clearance,
@@ -229,21 +318,73 @@ class TrafficRecorder:
             "airspace_loss_events": self.airspace_loss_events,
             "separation_minimum_m": self.separation_minimum,
             "separation_minimum_clamped": self.separation_minimum_clamped,
-            "mean_occupancy": (
-                float(np.mean(self.occupancy_samples))
-                if self.occupancy_samples
-                else 0.0
-            ),
-            "max_occupancy": max(self.occupancy_samples, default=0),
+            "mean_occupancy": self.occupancy.mean if self.occupancy.count else 0.0,
+            "max_occupancy": int(self.occupancy.maximum) if self.occupancy.count else 0,
             "floor_intrusions": len(sim.floor_intrusions),
         }
+
+
+def close_pairs(
+    aircraft: list[Aircraft], threshold: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Pairs whose surface clearance is below ``threshold`` (FR-W4 formula).
+
+    Returns index arrays i < j into ``aircraft`` and their clearances, in the
+    order of ``pairwise_clearances`` (row-major upper triangle), so counts and
+    values equal the all-pairs computation. Candidates come from a k-d tree
+    query at center distance threshold + 2 r_max: O(N log N + k) per sample.
+    """
+
+    empty = np.empty(0, dtype=np.intp)
+    if len(aircraft) < 2:
+        return empty, empty, np.empty(0)
+    positions = np.asarray([a.position for a in aircraft], dtype=float)
+    radii = np.asarray([a.radius for a in aircraft], dtype=float)
+    reach = threshold + 2.0 * float(radii.max())
+    reach += 1e-9 * max(1.0, reach)  # candidates only; the filter is exact
+    if reach < 0.0:
+        return empty, empty, np.empty(0)
+    candidates = cKDTree(positions).query_pairs(reach, output_type="ndarray")
+    if candidates.size == 0:
+        return empty, empty, np.empty(0)
+    order = np.lexsort((candidates[:, 1], candidates[:, 0]))
+    i, j = candidates[order, 0], candidates[order, 1]
+    distance = np.linalg.norm(positions[i] - positions[j], axis=1)
+    clearance = distance - radii[i] - radii[j]
+    keep = clearance < threshold
+    return i[keep], j[keep], clearance[keep]
+
+
+def minimum_clearance(aircraft: list[Aircraft]) -> float:
+    """Smallest surface clearance over all pairs, exact, without testing all.
+
+    The nearest center gives an upper bound c0 = d_nn - 2 r_min on the
+    minimum; a pair can only beat it if its center distance is at most
+    d_nn + 2 (r_max - r_min), so only those pairs are evaluated.
+    """
+
+    if len(aircraft) < 2:
+        return np.inf
+    positions = np.asarray([a.position for a in aircraft], dtype=float)
+    radii = np.asarray([a.radius for a in aircraft], dtype=float)
+    tree = cKDTree(positions)
+    nearest, _ = tree.query(positions, k=2)
+    reach = float(nearest[:, 1].min()) + 2.0 * float(radii.max() - radii.min())
+    # A small margin keeps the nearest pair a candidate despite rounding
+    # differences between the two k-d tree queries.
+    reach += 1e-9 * max(1.0, reach)
+    candidates = tree.query_pairs(reach, output_type="ndarray")
+    i, j = candidates[:, 0], candidates[:, 1]
+    distance = np.linalg.norm(positions[i] - positions[j], axis=1)
+    return float((distance - radii[i] - radii[j]).min())
 
 
 def pairwise_clearances(aircraft: list[Aircraft]) -> np.ndarray:
     """Surface-to-surface clearance of every unordered pair (FR-W4 formula).
 
-    Exact over all pairs (no distance cut-off), so the minimum is global.
-    Cost O(N^2) per sample, evaluated once per decision interval.
+    Exact over all pairs (no distance cut-off). Cost O(N^2): kept as the test
+    oracle of ``close_pairs`` and ``minimum_clearance``, which the recorder
+    uses.
     """
 
     if len(aircraft) < 2:

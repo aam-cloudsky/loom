@@ -251,14 +251,14 @@ sequenceDiagram
 ```
 
 ```python
-def decision_interval(scenario, simulation, registry, missions, corridors, cfg):
-    scenario.complete_arrived(registry, missions)
-    scenario.admit(registry, missions, corridors)
-    active = registry.active()
-    neighborhood = Neighborhood(active)
-    for aircraft in active:
-        aircraft.command = aircraft.pilot(aircraft, reference_of(aircraft), neighborhood)
-    simulation.step(cfg.decision_dt)      # substeps × (aircraft motion, then reference motion)
+def decision_interval(simulation, dispatch=None, on_physics_step=None):
+    completed = complete_arrived(simulation.registry, simulation.missions)
+    if dispatch is not None:
+        dispatch(simulation)              # caller policy: admission, intruders
+    active = simulation.registry.active()
+    piloting.decide(active, simulation.missions, Neighborhood(active))
+    simulation.step(on_physics_step)      # substeps × (aircraft motion, then reference motion)
+    return completed
 ```
 
 **Properties:**
@@ -298,12 +298,13 @@ Current folders are kept. New files are marked **new**.
 src/loom/
 ├── models/                         state and contracts; never imports nodes/ at runtime
 │   ├── aircraft.py                 Aircraft (+ command)
-│   ├── pilot/base.py, compliant.py
+│   ├── pilot/base.py, compliant.py, null.py (NullPilot: zero command; hovering obstacle or crossing intruder)
 │   ├── reference_particle.py       (no aircraft pointer)
 │   ├── formation.py
 │   ├── lane.py                     (no obstacle list)
 │   ├── corridor.py                 new
-│   ├── mission.py                  new: Mission, reference_of, lane_of
+│   ├── crossing.py                 new (2026-11-11): Crossing, the orthogonal path of an intruder (A, B, blocking length)
+│   ├── mission.py                  new: Mission, reference_of, lane_of, tracking_error
 │   ├── registry.py                 new: AircraftRegistry
 │   └── separation.py               new (2026-10-17): slot, AircraftProfile, lane capacity (N_max, N_av, v_op, headway)
 ├── config.py                       YAML world configuration: schema, validation, build_simulation, make_aircraft
@@ -311,13 +312,15 @@ src/loom/
 │   ├── aircraft_motion/            advance(active_aircraft, dt); dynamics; kinematics; neighborhood
 │   ├── reference_motion/           advance(lane, obstacles, dt); lane_dynamics (IDM)
 │   └── piloting/                   new: decide(active_aircraft, missions, neighborhood) → writes aircraft.command
-├── metrics.py                      new (M3): TrafficRecorder, read-only observer (FR-E1, FR-E5)
+├── metrics.py                      new (M3): TrafficRecorder, read-only observer (FR-E1, FR-E5); SafetyEvent, RunningStat; close_pairs, minimum_clearance (k-d tree)
+├── experiments/                    new (2026-11-11): experiment toolset, never imported by the core (seeds, processes, measures, sinks, checkpoint, callbacks, runner, grid)
 └── simulation/                     new
     ├── simulation.py               Simulation.step(decision_dt): substeps of aircraft then reference motion; Overlap detection (FR-W5)
     ├── scenario.py                 activate, deactivate, start_mission, complete_mission, complete_arrived
     ├── obstacles.py                new (X3): occupancy and derived obstacles (§5)
     ├── admission.py                new (M3): admission headway, entry check, OriginQueue, admit (FR-S1)
-    └── invariants.py               check of §7 invariants
+    ├── invariants.py               check of §7 invariants
+    └── state.py                    new (2026-11-11): snapshot(*objects), restore(data); a resumed run is bit-identical
 ```
 
 Other folders:

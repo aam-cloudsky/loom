@@ -13,6 +13,8 @@ DOCS = [
     ROOT / "docs" / "README.md",
     ROOT / "docs" / "architecture.md",
     ROOT / "docs" / "equations.md",
+    ROOT / "docs" / "model.md",
+    ROOT / "docs" / "model_conformance.md",
     ROOT / "examples" / "README.md",
 ]
 

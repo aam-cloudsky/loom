@@ -5,9 +5,7 @@ import pytest
 
 from helpers import A_MAX, aircraft, corridor, simulation, vec
 from loom import (
-    Acceleration,
-    Aircraft,
-    Neighborhood,
+    NullPilot,
     Position,
     ReferenceParticle,
     SimulationConfig,
@@ -24,18 +22,6 @@ from loom.nodes.reference_motion.lane_dynamics import LaneDynamics
 from loom.simulation.obstacles import formation_members
 
 DT = Time(1.0 / 240.0)
-
-
-class HoverPilot:
-    """Non-compliant pilot holding still."""
-
-    def __call__(
-        self,
-        aircraft: Aircraft,
-        reference: ReferenceParticle | None,
-        neighborhood: Neighborhood,
-    ) -> Acceleration:
-        return Acceleration(np.zeros(3))
 
 
 def test_occupancy_uses_the_aircraft_volume() -> None:
@@ -67,7 +53,7 @@ def test_a_hovering_aircraft_becomes_the_leader_of_a_reference() -> None:
         sim.registry, sim.missions, guided, sim.corridors[0], 100.0, 15.0
     )
     free_lane_reference = mission.reference.velocity.copy()
-    obstacle = aircraft("free", pilot=HoverPilot())
+    obstacle = aircraft("free", pilot=NullPilot())
     activate(sim.registry, obstacle, Position(vec(160.0)), Velocity(vec(0.0)))
     for _ in range(15):
         decision_interval(sim)

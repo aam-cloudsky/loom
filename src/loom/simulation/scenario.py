@@ -15,10 +15,12 @@ import numpy as np
 
 from loom.models.aircraft import Aircraft
 from loom.models.corridor import Corridor
+from loom.models.lane import Lane
 from loom.models.mission import Mission, Missions, lane_of
 from loom.models.quantities import Acceleration, Position, Velocity
 from loom.models.reference_particle import ReferenceParticle
 from loom.models.registry import AircraftRegistry
+from loom.models.separation import slot
 
 
 def activate(
@@ -103,6 +105,13 @@ def start_mission(
     0 <= progress < lane length and speed >= 0; starting at rest (speed 0)
     requires a lane with min_speed > 0 (the IDM planned speed is zero
     otherwise).
+
+    The new reference must be at least slot(v_min) from every reference
+    already in the lane, measured along the axis, with the follower's reaction
+    time and planning deceleration. A closer start raises ``ValueError``:
+    two references inside each other's floor have no leader relation the
+    IDM can resolve, and the lane would carry them without any recorded
+    event.
     """
 
     if aircraft.id in missions:
@@ -118,6 +127,8 @@ def start_mission(
 
     if speed < 0.0 or (speed == 0.0 and lane.min_speed <= 0.0):
         raise ValueError("speed must be >= 0, and > 0 when the lane has min_speed <= 0")
+
+    _check_floor_clearance(lane, aircraft, progress)
 
     position = Position(lane.origin + lane.direction * progress)
     velocity = Velocity(lane.direction * speed)
@@ -143,6 +154,31 @@ def start_mission(
     missions[aircraft.id] = mission
 
     return mission
+
+
+def _check_floor_clearance(lane: Lane, aircraft: Aircraft, progress: float) -> None:
+    """Reject a start inside the floor slot(v_min) of a reference in the lane."""
+
+    for other in lane.formation.in_transit:
+        other_progress = float(np.dot(other.position - lane.origin, lane.direction))
+        if other_progress >= progress:
+            t_react, b_max = aircraft.t_react, aircraft.b_max
+        else:
+            t_react, b_max = other.t_react, other.b_max
+        floor = slot(
+            lane.min_speed,
+            lane.min_speed,
+            t_react,
+            b_max,
+            aircraft.radius,
+            other.radius,
+        )
+        if abs(other_progress - progress) < floor - 1e-9:
+            raise ValueError(
+                f"progress {progress} is {abs(other_progress - progress):.3f} m "
+                f"from a reference in the lane, closer than slot(v_min) = "
+                f"{floor:.3f} m"
+            )
 
 
 def complete_mission(
