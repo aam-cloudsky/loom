@@ -309,6 +309,7 @@ Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, t
   - X2 desired gap: minimum clearance 10.13 m unchanged; peak deceleration 5.63 to 5.03 m/s².
   - X3 (both schemes): minimum clearance to the hovering obstacle 9.59 to 9.02 m; peak deceleration 5.66 m/s² unchanged.
   - M3 saturated, 120 s: 11 completions unchanged; minimum clearance 10.62 to 10.69 m; peak deceleration 5.66 to 4.78 m/s²; no overlap, no floor intrusion, before or after.
+- **Golden masters recorded again (2026-12-05).** The masters of `darwin-arm64-py3.14-numpy2.5.3` were recorded at `60a490f`, before this decision. Before the new recording, X1 passed and exactly the other five scenarios failed. They were recorded again at `57dc1ee`: X1 is bit-identical (same SHA-256), the other five changed, and no scenario has an overlap or a floor intrusion.
 - **Rejected.**
   - Shifted kernel 2^(−c/d_safe) − ½: zero at the cut-off but ½ at contact, so the close-range repulsion halves.
   - A taper only near d_safe: continuous, but adds a second length to the pilot law.
