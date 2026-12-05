@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (Python ${{ matrix.python }}, Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install
+        id: install
+        run: uv sync --locked --group dev --extra experiments --python ${{ matrix.python }}
+
+      # Each check runs even when an earlier one failed, so that one run
+      # reports every problem; none runs if the installation failed.
+      - name: Ruff
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run --no-sync ruff check src tests examples
+
+      - name: Mypy
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run --no-sync mypy
+
+      - name: Tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run --no-sync pytest
+
+  # The golden masters are recorded for darwin-arm64-py3.14-numpy2.5.3 only
+  # (docs/testing.md). This job runs them on a macOS runner on Apple silicon,
+  # which has the same platform tag.
+  golden:
+    name: Golden masters (macOS, Apple silicon)
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --locked --group dev --extra experiments --python 3.14
+
+      # Fail here, not by a skip, when the runner has no recorded masters.
+      - name: Platform tag has recorded masters
+        run: |
+          uv run --no-sync python - <<'PY'
+          import sys
+          sys.path.insert(0, "tests")
+          import golden
+          tag = golden.platform_tag()
+          manifest = golden.golden_dir(tag) / "manifest.json"
+          print("platform tag:", tag)
+          sys.exit(0 if manifest.is_file() else f"no golden masters for {tag}")
+          PY
+
+      - name: Golden masters
+        run: uv run --no-sync pytest tests/test_golden.py -v -rs
