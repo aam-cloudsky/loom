@@ -108,7 +108,7 @@ The lifecycle belongs to the **mission**. The aircraft is simply active while it
 - Takeoff and landing are abstracted: mission start activates the aircraft at the corridor origin, and completion deactivates it.
 - A **non-cooperative** aircraft is activated without a mission (`activate` only, §6.3). It is moved by the same physics and appears to lanes as an obstacle.
 - Missions are directional (origin → destination) and belong to the corridor. A future lane change (split from the formation, merge back) does not change the mission.
-- Re-using an aircraft for later missions (a pool, as in dronechase's `arm` / `disarm`) is deferred.
+- Re-using an aircraft for later missions is opt-in (D-21): `start_mission(..., reuse_aircraft=True)` activates the same inactive object again. Without the flag an aircraft flies once, as before. The network dispatch of `loom.experiments.network` uses it for empty returns.
 
 ---
 
@@ -360,7 +360,7 @@ examples/                           consumers of the public API (see examples/RE
 | Struct-of-arrays (vectorized) numerics | Postponed | Only after profiling against the throughput benchmark; kept internal to the numerics. |
 | Global `commit()` | Not adopted | One logical writer per datum is enough. |
 | Mission state machine | Not now | Arriving and complete are derived. |
-| Aircraft pool (re-use) | Deferred | Not needed for the first experiments. |
+| Aircraft pool (re-use) | Opt-in since D-21 (2026-12-07) | `reuse_aircraft=True` on `start_mission` and `activate`; a pool policy stays with the caller. |
 
 ---
 
@@ -443,10 +443,11 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 
 **Implementation notes (beyond or refining §6):**
 - `start_mission(..., progress=0, speed=0)`: optional along-lane initial state, validated (0 ≤ progress < L, speed ≥ 0; starting at rest needs min_speed > 0). It supports analytical steady-state starts (FR-S4).
-- `activate` rejects an aircraft that is already registered, even if inactive. Re-use (the pool) stays deferred.
+- `activate` rejects an aircraft that is already registered, even if inactive, unless `reuse_aircraft=True` and the registered object is the same and inactive (D-21).
 - `Simulation` rejects duplicated corridors and lanes. `decision_interval` rejects missions on corridors outside the simulation. `Corridor` requires its lanes to run along its axis (a lateral offset is allowed).
 - **Consumer hooks:**
-  - `decision_interval(sim, dispatch=None, on_physics_step=None)` and `run(sim, duration, dispatch, on_interval, on_physics_step)`;
+  - `decision_interval(sim, dispatch=None, on_physics_step=None, *, on_arrivals=None)` and `run(sim, duration, dispatch, on_interval, on_physics_step)`;
+  - `on_arrivals` receives the missions completed at the boundary, before `dispatch` (D-21), so a policy can hand a package over and request the next flight in the same decision;
   - `dispatch` is the caller's policy, applied after completions and before decisions;
   - the observers are read-only.
 - Obstacles are derived (§5) since `b98e274`. With no obstacle present the behavior is bit-identical to the golden master.

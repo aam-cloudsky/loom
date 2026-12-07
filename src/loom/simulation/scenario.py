@@ -28,24 +28,27 @@ def activate(
     aircraft: Aircraft,
     position: Position,
     velocity: Velocity,
+    *,
+    reuse_aircraft: bool = False,
 ) -> None:
     """Register (if needed) and activate an aircraft, initializing its state.
 
     The acceleration and the held command are initialized to zero. The
     operation is atomic: inputs are validated before anything is changed.
 
-    An aircraft that was deactivated stays registered for metrics and cannot
-    be activated again (re-using aircraft, a pool, is deferred).
+    Deactivated aircraft stay registered for metrics. With `reuse_aircraft`,
+    the same inactive object can be activated for another flight.
     """
 
     if aircraft.id in registry.aircraft:
         if registry.aircraft[aircraft.id] is not aircraft:
             raise ValueError(f"Another aircraft is registered with id {aircraft.id!r}")
 
-        raise ValueError(
-            f"Aircraft {aircraft.id!r} is already registered "
-            "(active, or kept for metrics after deactivation)"
-        )
+        if not reuse_aircraft or registry.is_active(aircraft):
+            raise ValueError(
+                f"Aircraft {aircraft.id!r} is already registered "
+                "(active, or kept for metrics after deactivation)"
+            )
 
     new_position = np.array(position, dtype=float)
     new_velocity = np.array(velocity, dtype=float)
@@ -90,6 +93,8 @@ def start_mission(
     corridor: Corridor,
     progress: float = 0.0,
     speed: float | None = None,
+    *,
+    reuse_aircraft: bool = False,
 ) -> Mission:
     """Activate a cooperative aircraft on a corridor and create its mission.
 
@@ -133,7 +138,7 @@ def start_mission(
     position = Position(lane.origin + lane.direction * progress)
     velocity = Velocity(lane.direction * speed)
 
-    activate(registry, aircraft, position, velocity)
+    activate(registry, aircraft, position, velocity, reuse_aircraft=reuse_aircraft)
 
     reference = ReferenceParticle(
         position=Position(position.copy()),

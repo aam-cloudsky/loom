@@ -125,6 +125,33 @@ def test_deactivated_aircraft_cannot_be_reactivated() -> None:
         start_mission(sim.registry, sim.missions, plane, sim.corridors[0])
 
 
+def test_reuse_is_explicit_and_only_for_an_inactive_aircraft() -> None:
+    sim = simulation()
+    plane = aircraft("a")
+    start_mission(sim.registry, sim.missions, plane, sim.corridors[0])
+    with pytest.raises(ValueError, match="already registered"):
+        activate(
+            sim.registry,
+            plane,
+            Position(vec(0.0)),
+            Velocity(vec(0.0)),
+            reuse_aircraft=True,
+        )
+    complete_mission(sim.registry, sim.missions, plane)
+    mission = start_mission(
+        sim.registry, sim.missions, plane, sim.corridors[0], reuse_aircraft=True
+    )
+    assert mission.aircraft is plane
+    assert sim.registry.is_active(plane)
+    assert sim.registry.aircraft["a"] is plane
+    other = aircraft("a")
+    complete_mission(sim.registry, sim.missions, plane)
+    with pytest.raises(ValueError, match="Another aircraft"):
+        start_mission(
+            sim.registry, sim.missions, other, sim.corridors[0], reuse_aircraft=True
+        )
+
+
 def test_activate_is_atomic_on_invalid_input() -> None:
     sim = simulation()
     plane = aircraft("a", vec(7.0))

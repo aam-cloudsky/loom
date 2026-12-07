@@ -270,10 +270,15 @@ def decision_interval(
     simulation: Simulation,
     dispatch: DispatchPolicy | None = None,
     on_physics_step: Observer | None = None,
+    *,
+    on_arrivals: Callable[[tuple[Mission, ...]], None] | None = None,
 ) -> list[Mission]:
-    """Run one decision interval; return the missions completed in it."""
+    """Run one interval, optionally handing off arrivals before dispatch."""
 
     completed = complete_arrived(simulation.registry, simulation.missions)
+
+    if on_arrivals is not None and completed:
+        on_arrivals(tuple(completed))
 
     if dispatch is not None:
         dispatch(simulation)
