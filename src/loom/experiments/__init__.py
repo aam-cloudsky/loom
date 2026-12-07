@@ -9,6 +9,7 @@ Modules:
 
 - ``seeds``: one primary seed per run, one derived stream per purpose;
 - ``processes``: saturated demand and the intruder process;
+- ``network``: fixed-itinerary dispatch, transfer and empty returns;
 - ``measures``: the study's measures, observed at each decision boundary;
 - ``sinks``: scalar logger and table store;
 - ``checkpoint``: periodic checkpoints and resumption;

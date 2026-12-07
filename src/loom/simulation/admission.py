@@ -103,7 +103,9 @@ class OriginQueue:
         return len(self.waiting)
 
 
-def admit(simulation: Simulation, queue: OriginQueue) -> list[Mission]:
+def admit(
+    simulation: Simulation, queue: OriginQueue, *, reuse_aircraft: bool = False
+) -> list[Mission]:
     """Start the missions that the admission rule allows now (FIFO).
 
     Call it at a decision boundary (inside a dispatch policy).
@@ -120,7 +122,6 @@ def admit(simulation: Simulation, queue: OriginQueue) -> list[Mission]:
             and entry_clear(simulation, lane, aircraft)
         ):
             break
-        queue.waiting.popleft()
         mission = start_mission(
             simulation.registry,
             simulation.missions,
@@ -128,7 +129,9 @@ def admit(simulation: Simulation, queue: OriginQueue) -> list[Mission]:
             queue.corridor,
             0.0,
             lane.min_speed,
+            reuse_aircraft=reuse_aircraft,
         )
+        queue.waiting.popleft()
         queue.admitted.append(AdmissionRecord(aircraft.id, requested, now))
         started.append(mission)
 
