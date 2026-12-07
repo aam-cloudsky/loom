@@ -16,7 +16,7 @@ One decision interval (architecture section 8):
 """
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -41,6 +41,8 @@ from loom.simulation.obstacles import formation_members, lane_obstacles
 from loom.simulation.scenario import complete_arrived, lose
 
 RATIO_TOLERANCE = 1e-9
+SMALL_CONTACT_SET = 16
+"""Up to this many active aircraft, contacts are checked over all pairs."""
 
 
 @dataclass(frozen=True)
@@ -266,21 +268,29 @@ class Simulation:
         if len(active) < 2:
             self._touching = set()
             return
-        positions = np.array([aircraft.position for aircraft in active])
-        reach = 2.0 * max(aircraft.radius for aircraft in active)
         touching: set[tuple[str, str]] = set()
         clearances: dict[tuple[str, str], float] = {}
-        for i, j in cKDTree(positions).query_pairs(reach):
-            first, second = active[i], active[j]
-            clearance = (
-                float(np.linalg.norm(first.position - second.position))
-                - first.radius
-                - second.radius
+        candidates: Iterable[tuple[int, int]]
+        if len(active) <= SMALL_CONTACT_SET:
+            # Few aircraft: every pair, with no array or tree to build.
+            candidates = (
+                (i, j) for i in range(len(active)) for j in range(i + 1, len(active))
             )
-            if clearance < 0.0:
-                pair = (min(first.id, second.id), max(first.id, second.id))
-                touching.add(pair)
-                clearances[pair] = clearance
+        else:
+            positions = np.array([aircraft.position for aircraft in active])
+            reach = 2.0 * max(aircraft.radius for aircraft in active)
+            candidates = cKDTree(positions).query_pairs(reach)
+        for i, j in candidates:
+            first, second = active[i], active[j]
+            gap = first.position - second.position
+            reach_ij = first.radius + second.radius
+            distance_sq = float(gap @ gap)
+            if distance_sq >= reach_ij * reach_ij:
+                continue
+            clearance = math.sqrt(distance_sq) - reach_ij
+            pair = (min(first.id, second.id), max(first.id, second.id))
+            touching.add(pair)
+            clearances[pair] = clearance
         for pair in sorted(touching - self._touching):
             self.collisions.append(Collision(time, pair[0], pair[1], clearances[pair]))
             self._doomed.update(pair)
