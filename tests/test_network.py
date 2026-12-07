@@ -31,15 +31,18 @@ PACKAGE = Package("p1", ("A", "B", "C"))
 
 # Lateral offsets of the fixture lanes (m). They keep the four lanes far apart
 # so that one blocked lane cannot gate another: this checks the dispatch
-# policy, not the ports. Lanes that meet at a shared port are D4b
-# (see test_shared_port_gridlock_is_open).
+# policy, not the geometry of the ports.
 FIXTURE_OFFSETS = {AB: 0.0, BA: -150.0, BC: 150.0, CB: 300.0}
-# Two lanes of a corridor 20 m apart, both corridors meeting at B.
-SHARED_PORT_OFFSETS = {AB: 0.0, BA: -20.0, BC: 0.0, CB: -20.0}
+# Two lanes of a corridor 15 m apart, both corridors meeting at B.
+SHARED_PORT_OFFSETS = {AB: 0.0, BA: -15.0, BC: 0.0, CB: -15.0}
+# Width of the lane of the crossing study (D-20), narrower than the spacing.
+STUDY_WIDTH = 10.0
 
 
 def scene(
-    offsets: dict[Leg, float] = FIXTURE_OFFSETS, reserve: float = 0.85
+    offsets: dict[Leg, float] = FIXTURE_OFFSETS,
+    reserve: float = 0.85,
+    width: float | None = None,
 ) -> NetworkScene:
     ports = {"A": 0.0, "B": 120.0, "C": 240.0}
     corridors: dict[Leg, Corridor] = {}
@@ -52,6 +55,8 @@ def scene(
             destiny=Position(vec(x1, offset)),
             capacity_reserved=reserve,
         )
+        if width is not None:
+            corridor_lane = replace(corridor_lane, width=width)
         corridors[start, end] = Corridor(
             Position(vec(x0)), Position(vec(x1)), [corridor_lane]
         )
@@ -308,23 +313,7 @@ def test_flight_key_keeps_the_id_of_a_first_flight() -> None:
         flight_key("a1", 0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="D4b: lanes that meet at a shared port gridlock under traffic",
-)
-def test_shared_port_gridlock_is_open() -> None:
-    """Known limitation handed to D4b, kept here so that it cannot be missed.
-
-    With the two lanes of each corridor 20 m apart and both corridors meeting
-    at B, twelve packages in both directions and two aircraft per leg stop
-    near B: aircraft of different lanes hold each other at a few cm/s and no
-    package is delivered. One package with one aircraft per leg completes
-    (test_single_package_crosses_a_shared_port). When D4b fixes the port,
-    this test passes and strict xfail makes the suite fail until the marker
-    is removed.
-    """
-
-    network = scene(SHARED_PORT_OFFSETS, reserve=0.2)
+def run_both_ways(network: NetworkScene) -> int:
     fleet = {AB: ("a1", "a2"), BA: ("x1", "x2"), BC: ("b1", "b2"), CB: ("c1", "c2")}
     for leg, identifiers in fleet.items():
         for identifier in identifiers:
@@ -336,7 +325,29 @@ def test_shared_port_gridlock_is_open() -> None:
     for _ in range(3_000):
         network.step()
         check_balance(network)
-    assert network.counts.delivered == len(packages)
+        done = network.counts.delivered == len(packages)
+        if done and not network.simulation.missions:
+            break
+    return network.counts.delivered
+
+
+def test_shared_port_with_separate_lanes_carries_traffic_both_ways() -> None:
+    network = scene(SHARED_PORT_OFFSETS, reserve=0.2, width=STUDY_WIDTH)
+    assert run_both_ways(network) == 12
+    assert not network.simulation.overlaps
+
+
+def test_overlapping_opposite_lanes_block_each_other() -> None:
+    """Two opposite lanes whose volumes overlap face each other head-on.
+
+    With the 50 m lane of the test helpers 15 m apart, each lane holds the
+    aircraft of the other as obstacles (derived obstacles, D1 of 2026-10-20)
+    and no package is delivered. This is the model behaving as specified;
+    the rule it implies (opposite lanes must not overlap) is open on D4b.
+    """
+
+    network = scene(SHARED_PORT_OFFSETS, reserve=0.2)
+    assert run_both_ways(network) == 0
 
 
 def test_single_package_crosses_a_shared_port() -> None:

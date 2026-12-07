@@ -113,7 +113,7 @@ Warm-up and horizon are determined from data, not fixed in advance:
 - `step()`: one decision interval. Arrivals are handed over first (`on_arrivals`, D-21): a package that reaches an intermediate port joins that port's queue, and the aircraft requests its empty return. Returns are admitted before loaded flights of the same leg. Every step appends `NetworkEvent` records (queued, requested, admitted, arrived, delivered, returned) with the decision index.
 - `counts`: released = waiting + in flight + delivered at every boundary.
 
-Observers must key per-mission records by flight, not by aircraft id (`flight_key`, D-21). Lanes that meet at a shared port gridlock under traffic; that is D4b (`tests/test_network.py::test_shared_port_gridlock_is_open`).
+Observers must key per-mission records by flight, not by aircraft id (`flight_key`, D-21). Opposite lanes must not overlap: if their volumes overlap, each holds the aircraft of the other as obstacles and the traffic stops (`tests/test_network.py::test_overlapping_opposite_lanes_block_each_other`); with separate lanes a shared port carries traffic both ways. Whether Loom checks this is open on D4b.
 
 ## 5. Run folder
 
