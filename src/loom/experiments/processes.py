@@ -140,8 +140,10 @@ class IntruderProcess:
     def _retire(self, sim: Simulation, now: float) -> None:
         for name, index in list(self._live.items()):
             plane = sim.registry.aircraft[name]
-            if self.crossing.past_end(plane.position):
-                deactivate(sim.registry, sim.missions, plane)
+            lost = sim.registry.is_lost(plane)
+            if lost or self.crossing.past_end(plane.position):
+                if not lost:
+                    deactivate(sim.registry, sim.missions, plane)
                 record = self.records[index]
                 self.records[index] = IntruderRecord(
                     record.id, record.born, record.lane_entry, record.lane_exit, now

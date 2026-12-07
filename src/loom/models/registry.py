@@ -16,6 +16,9 @@ class AircraftRegistry:
 
     aircraft: dict[AircraftId, Aircraft] = field(default_factory=dict)
     active_ids: set[AircraftId] = field(default_factory=set)
+    lost_ids: set[AircraftId] = field(default_factory=set)
+    """Aircraft removed from the flight by a collision (COL-LOSS): they stay
+    registered, are never active again and cannot be reused."""
 
     def active(self) -> list[Aircraft]:
         """Return the active aircraft in a stable order.
@@ -25,6 +28,11 @@ class AircraftRegistry:
         """
 
         return [self.aircraft[aircraft_id] for aircraft_id in sorted(self.active_ids)]
+
+    def is_lost(self, aircraft: Aircraft) -> bool:
+        """Return whether an aircraft was lost in a collision."""
+
+        return aircraft.id in self.lost_ids
 
     def is_active(self, aircraft: Aircraft) -> bool:
         """Return whether an aircraft is active."""

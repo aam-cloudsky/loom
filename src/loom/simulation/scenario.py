@@ -40,6 +40,9 @@ def activate(
     the same inactive object can be activated for another flight.
     """
 
+    if aircraft.id in registry.lost_ids:
+        raise ValueError(f"Aircraft {aircraft.id!r} was lost in a collision")
+
     if aircraft.id in registry.aircraft:
         if registry.aircraft[aircraft.id] is not aircraft:
             raise ValueError(f"Another aircraft is registered with id {aircraft.id!r}")
@@ -221,3 +224,27 @@ def complete_arrived(
         complete_mission(registry, missions, mission.aircraft)
 
     return arrived
+
+
+def lose(
+    registry: AircraftRegistry,
+    missions: Missions,
+    aircraft: Aircraft,
+) -> Mission | None:
+    """Remove an aircraft from the flight after a collision (COL-LOSS).
+
+    Its mission and reference are removed, it is deactivated and marked lost.
+    It stays registered and cannot be activated again. Returns the mission it
+    was flying, or None for an aircraft without a mission.
+    """
+
+    if aircraft.id not in registry.active_ids:
+        raise ValueError(f"Aircraft {aircraft.id!r} is not active")
+
+    mission = missions.get(aircraft.id)
+    if mission is not None:
+        lane_of(mission).formation.remove(mission.reference)
+        del missions[aircraft.id]
+    registry.active_ids.discard(aircraft.id)
+    registry.lost_ids.add(aircraft.id)
+    return mission

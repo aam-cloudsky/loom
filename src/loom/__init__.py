@@ -57,9 +57,11 @@ from loom.simulation.scenario import (
     complete_arrived,
     complete_mission,
     deactivate,
+    lose,
     start_mission,
 )
 from loom.simulation.simulation import (
+    Collision,
     DispatchPolicy,
     FloorIntrusion,
     Observer,
@@ -79,6 +81,7 @@ __all__ = [
     "AircraftId",
     "AircraftProfile",
     "AircraftRegistry",
+    "Collision",
     "CompliantPilot",
     "ConfigError",
     "Corridor",
@@ -124,6 +127,7 @@ __all__ = [
     "lane_obstacles",
     "lane_occupancy",
     "lane_of",
+    "lose",
     "make_aircraft",
     "occupies",
     "reference_of",

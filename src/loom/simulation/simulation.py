@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy.spatial import cKDTree  # type: ignore
 
 from loom.models.aircraft import Aircraft
 from loom.models.corridor import Corridor
@@ -37,7 +38,7 @@ from loom.nodes.reference_motion.lane_dynamics import (
 )
 from loom.simulation.invariants import check_invariants
 from loom.simulation.obstacles import formation_members, lane_obstacles
-from loom.simulation.scenario import complete_arrived
+from loom.simulation.scenario import complete_arrived, lose
 
 RATIO_TOLERANCE = 1e-9
 
@@ -81,6 +82,21 @@ class SimulationConfig:
         """Return the number of physics steps per decision period."""
 
         return round(self.decision_dt / self.physics_dt)
+
+
+@dataclass(frozen=True)
+class Collision:
+    """Onset of contact between two active aircraft (COL-LOSS).
+
+    Contact is a surface clearance below zero. One record per pair and
+    episode, at the physics step where it starts. Both aircraft are removed
+    from the flight at the next decision boundary.
+    """
+
+    time: float
+    first: str
+    second: str
+    clearance: float
 
 
 @dataclass(frozen=True)
@@ -132,7 +148,10 @@ class Simulation:
     decisions: int = 0
     overlaps: list[Overlap] = field(default_factory=list)
     floor_intrusions: list[FloorIntrusion] = field(default_factory=list)
+    collisions: list[Collision] = field(default_factory=list)
     _intruding: set[tuple[str, str]] = field(default_factory=set, repr=False)
+    _touching: set[tuple[str, str]] = field(default_factory=set, repr=False)
+    _doomed: set[str] = field(default_factory=set, repr=False)
 
     def __post_init__(self) -> None:
         lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
@@ -196,6 +215,7 @@ class Simulation:
 
             if self.config.detect_overlaps:
                 self._record_overlaps(active, (self.physics_steps + 1) * dt)
+            self._detect_contacts(active, (self.physics_steps + 1) * dt)
 
             # Sequential coupling: references see aircraft at t + h, and the
             # obstacles of each lane are derived from that state (FR-S5).
@@ -236,6 +256,58 @@ class Simulation:
             )
         self._intruding = set(current)
 
+    def _detect_contacts(self, active: list[Aircraft], time: float) -> None:
+        """Record the onset of every contact and mark both aircraft (COL-LOSS).
+
+        Aircraft already marked stay in the flight until the next decision
+        boundary, where ``remove_lost`` takes them out.
+        """
+
+        if len(active) < 2:
+            self._touching = set()
+            return
+        positions = np.array([aircraft.position for aircraft in active])
+        reach = 2.0 * max(aircraft.radius for aircraft in active)
+        touching: set[tuple[str, str]] = set()
+        clearances: dict[tuple[str, str], float] = {}
+        for i, j in cKDTree(positions).query_pairs(reach):
+            first, second = active[i], active[j]
+            clearance = (
+                float(np.linalg.norm(first.position - second.position))
+                - first.radius
+                - second.radius
+            )
+            if clearance < 0.0:
+                pair = (min(first.id, second.id), max(first.id, second.id))
+                touching.add(pair)
+                clearances[pair] = clearance
+        for pair in sorted(touching - self._touching):
+            self.collisions.append(Collision(time, pair[0], pair[1], clearances[pair]))
+            self._doomed.update(pair)
+        self._touching = touching
+
+    def remove_lost(self) -> list[tuple[Aircraft, Mission | None]]:
+        """Take out of the flight every aircraft marked by a contact (COL-LOSS).
+
+        Called at a decision boundary. Returns each lost aircraft with the
+        mission it was flying (None if it had none), in id order.
+        """
+
+        lost: list[tuple[Aircraft, Mission | None]] = []
+        for aircraft_id in sorted(self._doomed):
+            if aircraft_id not in self.registry.active_ids:
+                continue
+            aircraft = self.registry.aircraft[aircraft_id]
+            lost.append((aircraft, lose(self.registry, self.missions, aircraft)))
+        self._doomed = set()
+        active_ids = self.registry.active_ids
+        self._touching = {
+            pair
+            for pair in self._touching
+            if pair[0] in active_ids and pair[1] in active_ids
+        }
+        return lost
+
     def _record_overlaps(self, active: list[Aircraft], time: float) -> None:
         """Record every pair of active aircraft whose bodies overlap.
 
@@ -272,8 +344,18 @@ def decision_interval(
     on_physics_step: Observer | None = None,
     *,
     on_arrivals: Callable[[tuple[Mission, ...]], None] | None = None,
+    on_losses: Callable[[tuple[tuple[Aircraft, Mission | None], ...]], None]
+    | None = None,
 ) -> list[Mission]:
-    """Run one interval, optionally handing off arrivals before dispatch."""
+    """Run one interval, optionally handing off losses and arrivals before dispatch.
+
+    At the boundary, aircraft that touched during the last interval are taken
+    out of the flight first (COL-LOSS), then arrived missions are completed.
+    """
+
+    lost = simulation.remove_lost()
+    if on_losses is not None and lost:
+        on_losses(tuple(lost))
 
     completed = complete_arrived(simulation.registry, simulation.missions)
 
