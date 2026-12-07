@@ -104,6 +104,17 @@ Warm-up and horizon are determined from data, not fixed in advance:
 - Without intruders the run is deterministic, so one long run per R suffices; the end of the transient is read from the series of throughput and occupancy (Welch's procedure, Law Chapter 9, applies to replicated runs with intruders).
 - The same runs give the variance of throughput per window, from which the horizon for a target precision follows.
 
+### 4.9 Network dispatch (`network.py`)
+
+`NetworkScene` runs a network of directed legs on one Loom clock: each leg has one corridor of one lane, and each leg has its reverse. It is a dispatch policy, so it lives here and not in the core.
+
+- `add_aircraft(home_leg, aircraft)`: the aircraft belongs to the origin port of its home leg and flies only that leg loaded and its reverse empty (N13, N14).
+- `feed(package)`: a package with a fixed itinerary of existing legs (N12) joins the demand queue of its first port. It stays waiting until its flight is admitted (N7, N8).
+- `step()`: one decision interval. Arrivals are handed over first (`on_arrivals`, D-21): a package that reaches an intermediate port joins that port's queue, and the aircraft requests its empty return. Returns are admitted before loaded flights of the same leg. Every step appends `NetworkEvent` records (queued, requested, admitted, arrived, delivered, returned) with the decision index.
+- `counts`: released = waiting + in flight + delivered at every boundary.
+
+Observers must key per-mission records by flight, not by aircraft id (`flight_key`, D-21). Lanes that meet at a shared port gridlock under traffic; that is D4b (`tests/test_network.py::test_shared_port_gridlock_is_open`).
+
 ## 5. Run folder
 
 ```

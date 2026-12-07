@@ -121,15 +121,35 @@ def _midpoint(a: Aircraft, b: Aircraft) -> tuple[float, float, float]:
     return (float(middle[0]), float(middle[1]), float(middle[2]))
 
 
+def flight_key(aircraft_id: AircraftId, flight: int) -> str:
+    """The key of the n-th flight of an aircraft in ``TrafficRecorder``.
+
+    The first flight keeps the aircraft id, so a recorder of aircraft that
+    fly once reads as before; later flights are ``"<id>#<n>"``.
+    """
+
+    if flight < 1:
+        raise ValueError(f"flight must be >= 1, got {flight!r}")
+    return aircraft_id if flight == 1 else f"{aircraft_id}#{flight}"
+
+
 @dataclass
 class TrafficRecorder:
-    """Samples a simulation at decision boundaries and summarizes it."""
+    """Samples a simulation at decision boundaries and summarizes it.
+
+    ``entered``, ``completed``, ``entry_progress`` and ``distance_to_arrival``
+    are keyed by flight (``flight_key``): the aircraft id for its first
+    flight, ``"<id>#<n>"`` for its n-th. An aircraft that is reused
+    (``start_mission(..., reuse_aircraft=True)``) can complete one mission and
+    start the next in the same decision interval; the recorder tells the two
+    flights apart by the mission object, not by the aircraft id (D-21).
+    """
 
     simulation: Simulation
-    entered: dict[AircraftId, float] = field(default_factory=dict)
-    completed: dict[AircraftId, float] = field(default_factory=dict)
-    entry_progress: dict[AircraftId, tuple[float, float]] = field(default_factory=dict)
-    distance_to_arrival: dict[AircraftId, float] = field(default_factory=dict)
+    entered: dict[str, float] = field(default_factory=dict)
+    completed: dict[str, float] = field(default_factory=dict)
+    entry_progress: dict[str, tuple[float, float]] = field(default_factory=dict)
+    distance_to_arrival: dict[str, float] = field(default_factory=dict)
     min_clearance: float = np.inf
     collisions: int = 0
     formation_losses_of_separation: int = 0
@@ -143,7 +163,8 @@ class TrafficRecorder:
     events: list[SafetyEvent] = field(default_factory=list)
     collision_events: int = 0
     samples: int = 0
-    _previous: set[AircraftId] = field(default_factory=set)
+    flights: dict[AircraftId, int] = field(default_factory=dict)
+    _previous: dict[AircraftId, tuple[Mission, str]] = field(default_factory=dict)
     _formation_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
     _airspace_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
     _collision_breaches: set[tuple[AircraftId, AircraftId]] = field(default_factory=set)
@@ -157,17 +178,28 @@ class TrafficRecorder:
     def on_interval(self, sim: Simulation) -> None:
         boundary = sim.time - sim.config.decision_dt
         current = set(sim.missions)
-        for aircraft_id in current - self._previous:
-            self.entered.setdefault(aircraft_id, boundary)
+        observed: dict[AircraftId, tuple[Mission, str]] = {}
+        for aircraft_id, (mission, key) in self._previous.items():
+            now = sim.missions.get(aircraft_id)
+            if now is mission:
+                observed[aircraft_id] = (mission, key)
+            else:
+                self.completed.setdefault(key, boundary)
+        for aircraft_id in sorted(current):
+            if aircraft_id in observed:
+                continue
             mission = sim.missions[aircraft_id]
+            count = self.flights.get(aircraft_id, 0) + 1
+            self.flights[aircraft_id] = count
+            key = flight_key(aircraft_id, count)
+            self.entered.setdefault(key, boundary)
             progress = mission.corridor.progress(mission.aircraft.position)
-            self.entry_progress.setdefault(aircraft_id, (sim.time, progress))
+            self.entry_progress.setdefault(key, (sim.time, progress))
             self.distance_to_arrival.setdefault(
-                aircraft_id, mission.corridor.length - progress
+                key, mission.corridor.length - progress
             )
-        for aircraft_id in self._previous - current:
-            self.completed.setdefault(aircraft_id, boundary)
-        self._previous = current
+            observed[aircraft_id] = (mission, key)
+        self._previous = observed
         self.samples += 1
 
         active = sim.registry.active()

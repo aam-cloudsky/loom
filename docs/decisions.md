@@ -64,6 +64,10 @@ Full discussions are kept outside the repository, in `references/raw/discussions
 | D-15 | 2026-10-17 | Default c_min = floor clearance less one tracking length; losses also reported as onset events | active | §3 |
 | D-16 | 2026-11-09 | Domain invariants: min_speed > 0, b_max ≤ a_max, c_min ≥ 0 | active | §4 |
 | D-17 | 2026-11-09 | `model.md` is the normative model and method; `model_conformance.md` maps it to the code | active | §5 |
+| D-18 | 2026-11-11 | Repulsion kernel continuous at the cut-off | active | §6 |
+| D-19 | 2026-11-11 | Experiment toolset inside Loom (`loom.experiments`); Heddle retired | active | §6 |
+| D-20 | 2026-11-11 | Lane of the crossing study: 5000 m × 10 m | active | §6 |
+| D-21 | 2026-12-07 | Aircraft re-use is opt-in; arrivals handed to the caller before dispatch; the recorder counts flights | active | §7 |
 
 ## 3. Decisions of the third review round (2026-10-17)
 
@@ -328,3 +332,21 @@ Source: `references/raw/discussions/2026-10-17_second_external_review/` (plan, t
 - **Decision.** The crossing study uses a lane of 5000 m and 10 m (`docs/model.md` §3.2): the length follows the range of the cargo multirotor (about 16 km at full payload), the width is a round value above twice the 4.17 m diameter. A 500 m variant (`study_500m.yaml`) serves pipeline checks and preliminary curves while the Python core is too slow for the full lane (`docs/analysis/performance_2026-11-11.md`).
 - **Consequence.** With w = 10 m the critical speed exceeds the intruder's maximum (20 m/s) for R ≤ 0.4.
 
+## 7. Network dispatch (2026-12-07)
+
+Source: Loom issue #16 (D4a of the roadmap): a package carried A → B → C on two corridors, with empty returns, on one clock. Network baseline of 2026-10-17, decisions N7, N8 and N12 to N14.
+
+### D-21. Aircraft re-use is opt-in; arrivals handed to the caller before dispatch; the recorder counts flights
+- **Decision.**
+  - `activate` and `start_mission` take `reuse_aircraft=False`. With `True`, the same object, registered and inactive, is activated again; another object with the same id, or an active one, is still rejected.
+  - `decision_interval` takes `on_arrivals`, called with the missions completed at the boundary before `dispatch`.
+  - `admit` removes an aircraft from its queue only after its mission starts, so a failed start leaves the queue as it was.
+  - `TrafficRecorder` keys its per-mission records by flight (`flight_key`: the id for a first flight, `"<id>#<n>"` after), and tells two flights apart by the mission object.
+- **For (+).** The network needs each aircraft to keep its identity and home (N13, N14): it flies a loaded leg and returns empty. Handing the arrivals to the caller lets the package be queued at the intermediate port and the next flight be requested in the same decision, with no wasted interval. Without the flag nothing changes: the six golden masters are bit-identical.
+- **Against (−).** An arrival and the next admission of the same aircraft fall in one decision interval, so an observer that keys by aircraft id merges the two flights. The recorder did, and counted four flights as two (found by an independent check on 2026-12-07); it now keys by flight. Other observers written by callers must do the same.
+- **Rejected.**
+  - A new aircraft object for each flight: loses the identity of the aircraft and its home port.
+  - Re-use by default: would silently change what existing experiments count.
+  - Keying the recorder by aircraft id and resetting on re-entry: loses the first flight.
+- **Examples.** (+) `a1` flies AB loaded and BA empty; the recorder has `a1` and `a1#2`, and the completion of the first equals the entry of the second. (−) Re-activating an aircraft that is still active raises "already registered".
+- **Limitation handed to D4b.** With lanes that meet at a shared port, under traffic, aircraft of different lanes hold each other near the port and no package is delivered (`tests/test_network.py::test_shared_port_gridlock_is_open`, strict xfail). The D4a fixture keeps its lanes far apart so that it checks the dispatch, not the port.

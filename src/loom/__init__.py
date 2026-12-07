@@ -14,7 +14,7 @@ from loom.config import (
     build_simulation,
     make_aircraft,
 )
-from loom.metrics import TrafficRecorder
+from loom.metrics import TrafficRecorder, flight_key
 from loom.models.aircraft import Aircraft, AircraftId
 from loom.models.corridor import Corridor
 from loom.models.crossing import Crossing
@@ -118,6 +118,7 @@ __all__ = [
     "deactivate",
     "decision_interval",
     "entry_clear",
+    "flight_key",
     "lane_capacity",
     "lane_has_capacity",
     "lane_obstacles",

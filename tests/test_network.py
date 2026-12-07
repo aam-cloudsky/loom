@@ -5,7 +5,14 @@ from dataclasses import replace
 import pytest
 
 from helpers import aircraft, lane, vec
-from loom import Corridor, Position, Simulation, SimulationConfig
+from loom import (
+    Corridor,
+    Position,
+    Simulation,
+    SimulationConfig,
+    TrafficRecorder,
+    flight_key,
+)
 from loom.experiments.network import (
     Leg,
     NetworkEvent,
@@ -22,18 +29,28 @@ CB = ("C", "B")
 PACKAGE = Package("p1", ("A", "B", "C"))
 
 
-def scene() -> NetworkScene:
+# Lateral offsets of the fixture lanes (m). They keep the four lanes far apart
+# so that one blocked lane cannot gate another: this checks the dispatch
+# policy, not the ports. Lanes that meet at a shared port are D4b
+# (see test_shared_port_gridlock_is_open).
+FIXTURE_OFFSETS = {AB: 0.0, BA: -150.0, BC: 150.0, CB: 300.0}
+# Two lanes of a corridor 20 m apart, both corridors meeting at B.
+SHARED_PORT_OFFSETS = {AB: 0.0, BA: -20.0, BC: 0.0, CB: -20.0}
+
+
+def scene(
+    offsets: dict[Leg, float] = FIXTURE_OFFSETS, reserve: float = 0.85
+) -> NetworkScene:
     ports = {"A": 0.0, "B": 120.0, "C": 240.0}
     corridors: dict[Leg, Corridor] = {}
     for start, end in (CB, BC, BA, AB):
         x0, x1 = ports[start], ports[end]
-        # Separate the fixture lanes so a BC blocker cannot also gate AB or BA.
-        offset = {AB: 0.0, BA: -150.0, BC: 150.0, CB: 300.0}[start, end]
+        offset = offsets[start, end]
         corridor_lane = replace(
             lane(length=120.0),
             origin=Position(vec(x0, offset)),
             destiny=Position(vec(x1, offset)),
-            capacity_reserved=0.85,
+            capacity_reserved=reserve,
         )
         corridors[start, end] = Corridor(
             Position(vec(x0)), Position(vec(x1)), [corridor_lane]
@@ -258,3 +275,78 @@ def test_complete_network_trace_is_reproducible(block_bc: bool) -> None:
     if not block_bc:
         ba_entry = next(e.tick for e in events if e.leg == BA and e.kind == "admitted")
         assert ba_entry == bc_entry
+
+
+def test_recorder_counts_every_flight_of_a_reused_aircraft() -> None:
+    network = scene()
+    network.add_aircraft(AB, aircraft("a1"))
+    network.add_aircraft(BC, aircraft("b1"))
+    network.feed(PACKAGE)
+    recorder = TrafficRecorder(network.simulation)
+    for _ in range(1_800):
+        network.step()
+        recorder.on_interval(network.simulation)
+        if sum(event.kind == "returned" for event in network.events) == 2:
+            break
+    # Arrival and the next admission fall in the same decision interval, so
+    # the aircraft never leaves sim.missions between two samples.
+    assert sum(event.kind == "admitted" for event in network.events) == 4
+    keys = {"a1", flight_key("a1", 2), "b1", flight_key("b1", 2)}
+    assert set(recorder.entered) == keys
+    assert set(recorder.completed) == keys
+    assert recorder.flights == {"a1": 2, "b1": 2}
+    assert recorder.completed["a1"] == recorder.entered[flight_key("a1", 2)]
+    for key in keys:
+        assert recorder.completed[key] > recorder.entered[key]
+    assert recorder.summary()["arrivals"] == 4
+
+
+def test_flight_key_keeps_the_id_of_a_first_flight() -> None:
+    assert flight_key("a1", 1) == "a1"
+    assert flight_key("a1", 3) == "a1#3"
+    with pytest.raises(ValueError):
+        flight_key("a1", 0)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="D4b: lanes that meet at a shared port gridlock under traffic",
+)
+def test_shared_port_gridlock_is_open() -> None:
+    """Known limitation handed to D4b, kept here so that it cannot be missed.
+
+    With the two lanes of each corridor 20 m apart and both corridors meeting
+    at B, twelve packages in both directions and two aircraft per leg stop
+    near B: aircraft of different lanes hold each other at a few cm/s and no
+    package is delivered. One package with one aircraft per leg completes
+    (test_single_package_crosses_a_shared_port). When D4b fixes the port,
+    this test passes and strict xfail makes the suite fail until the marker
+    is removed.
+    """
+
+    network = scene(SHARED_PORT_OFFSETS, reserve=0.2)
+    fleet = {AB: ("a1", "a2"), BA: ("x1", "x2"), BC: ("b1", "b2"), CB: ("c1", "c2")}
+    for leg, identifiers in fleet.items():
+        for identifier in identifiers:
+            network.add_aircraft(leg, aircraft(identifier))
+    packages = [Package(f"f{i}", ("A", "B", "C")) for i in range(6)]
+    packages += [Package(f"r{i}", ("C", "B", "A")) for i in range(6)]
+    for package in packages:
+        network.feed(package)
+    for _ in range(3_000):
+        network.step()
+        check_balance(network)
+    assert network.counts.delivered == len(packages)
+
+
+def test_single_package_crosses_a_shared_port() -> None:
+    network = scene(SHARED_PORT_OFFSETS)
+    network.add_aircraft(AB, aircraft("a1"))
+    network.add_aircraft(BC, aircraft("b1"))
+    network.feed(PACKAGE)
+    for _ in range(1_800):
+        network.step()
+        check_balance(network)
+        if network.counts.delivered and not network.simulation.missions:
+            break
+    assert network.counts == PackageCounts(1, 0, 0, 1)
