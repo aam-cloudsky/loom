@@ -12,6 +12,7 @@ from loom import (
     SimulationConfig,
     TrafficRecorder,
     flight_key,
+    two_way_corridors,
 )
 from loom.experiments.network import (
     Leg,
@@ -20,7 +21,9 @@ from loom.experiments.network import (
     Package,
     PackageCounts,
 )
-from loom.simulation.admission import OriginQueue, admit, lane_has_capacity
+from loom.simulation.admission import lane_has_capacity
+from loom.simulation.obstacles import occupies
+from loom.simulation.scenario import start_mission
 
 AB = ("A", "B")
 BA = ("B", "A")
@@ -29,41 +32,48 @@ CB = ("C", "B")
 PACKAGE = Package("p1", ("A", "B", "C"))
 
 
-# Lateral offsets of the fixture lanes (m). They keep the four lanes far apart
-# so that one blocked lane cannot gate another: this checks the dispatch
-# policy, not the geometry of the ports.
-FIXTURE_OFFSETS = {AB: 0.0, BA: -150.0, BC: 150.0, CB: 300.0}
-# Two lanes of a corridor 15 m apart, both corridors meeting at B.
-SHARED_PORT_OFFSETS = {AB: 0.0, BA: -15.0, BC: 0.0, CB: -15.0}
-# Width of the lane of the crossing study (D-20), narrower than the spacing.
+# Width of the lane of the crossing study (D-20).
 STUDY_WIDTH = 10.0
+PORTS = {"A": 0.0, "B": 120.0, "C": 240.0}
 
 
-def scene(
-    offsets: dict[Leg, float] = FIXTURE_OFFSETS,
-    reserve: float = 0.85,
-    width: float | None = None,
-) -> NetworkScene:
-    ports = {"A": 0.0, "B": 120.0, "C": 240.0}
+def scene(reserve: float = 0.85, width: float = STUDY_WIDTH) -> NetworkScene:
+    """A and B, B and C joined by two-way corridors of adjacent lanes (D2-ADJ)."""
+
+    template = lane(length=120.0)
     corridors: dict[Leg, Corridor] = {}
-    for start, end in (CB, BC, BA, AB):
-        x0, x1 = ports[start], ports[end]
-        offset = offsets[start, end]
-        corridor_lane = replace(
-            lane(length=120.0),
-            origin=Position(vec(x0, offset)),
-            destiny=Position(vec(x1, offset)),
+    for start, end in (AB, BC):
+        forward, backward = two_way_corridors(
+            Position(vec(PORTS[start])),
+            Position(vec(PORTS[end])),
+            width=width,
+            min_speed=template.min_speed,
             capacity_reserved=reserve,
+            operating_speed=template.operating_speed,
         )
-        if width is not None:
-            corridor_lane = replace(corridor_lane, width=width)
-        corridors[start, end] = Corridor(
-            Position(vec(x0)), Position(vec(x1)), [corridor_lane]
-        )
+        corridors[start, end] = forward
+        corridors[end, start] = backward
     simulation = Simulation(
         list(corridors.values()), SimulationConfig(check_invariants=True)
     )
     return NetworkScene(simulation, corridors)
+
+
+def hand_placed(offsets: dict[Leg, float]) -> dict[Leg, Corridor]:
+    """Corridors whose lanes are placed by hand (the layout before D2-ADJ)."""
+
+    corridors: dict[Leg, Corridor] = {}
+    for start, end in (AB, BA, BC, CB):
+        x0, x1 = PORTS[start], PORTS[end]
+        corridor_lane = replace(
+            lane(length=120.0),
+            origin=Position(vec(x0, offsets[start, end])),
+            destiny=Position(vec(x1, offsets[start, end])),
+        )
+        corridors[start, end] = Corridor(
+            Position(vec(x0)), Position(vec(x1)), [corridor_lane]
+        )
+    return corridors
 
 
 def test_scene_pairs_distinct_lanes_on_one_clock() -> None:
@@ -81,10 +91,22 @@ def test_scene_pairs_distinct_lanes_on_one_clock() -> None:
     assert PACKAGE.route == ("A", "B", "C")
 
 
-def occupy(network: NetworkScene, leg: Leg) -> None:
-    queue = OriginQueue(network.corridors[leg])
-    queue.request(aircraft("blocker"), network.simulation.time)
-    assert len(admit(network.simulation, queue)) == 1
+def occupy(network: NetworkScene, leg: Leg, progress: float = 20.0) -> None:
+    """Put a blocker on the lane of ``leg``, ``progress`` m past its entry.
+
+    The blocker takes the only slot of the lane (reserve 0.85) without going
+    through admission, so the fixture controls when the lane is full.
+    """
+
+    corridor = network.corridors[leg]
+    start_mission(
+        network.simulation.registry,
+        network.simulation.missions,
+        aircraft("blocker"),
+        corridor,
+        progress,
+        corridor.lanes[0].min_speed,
+    )
 
 
 def test_package_stays_queued_until_real_admission() -> None:
@@ -220,7 +242,6 @@ def run_transfer(block_bc: bool) -> tuple[list[NetworkEvent], int]:
         ):
             assert network.counts == PackageCounts(1, 1, 0, 0)
             assert "b1" not in network.simulation.missions
-            assert not lane_has_capacity(network.corridors[BC].lanes[0], b1)
             blocked_boundaries += 1
 
         if sum(event.kind == "returned" for event in network.events) == 2:
@@ -276,10 +297,19 @@ def test_complete_network_trace_is_reproducible(block_bc: bool) -> None:
     bc_request = next(e.tick for e in events if e.leg == BC and e.kind == "requested")
     bc_entry = next(e.tick for e in events if e.leg == BC and e.kind == "admitted")
     assert bc_entry - bc_request == blocked
-    assert (blocked > 0) == block_bc
-    if not block_bc:
-        ba_entry = next(e.tick for e in events if e.leg == BA and e.kind == "admitted")
-        assert ba_entry == bc_entry
+    # Empty returns are admitted first (N14): a1 leaves B on BA before b1
+    # enters BC. With adjacent lanes the port is shared, and entry_clear
+    # counts every active aircraft near the entry of BC, so b1 waits for a1
+    # even in the nominal case; the blocker adds to that wait.
+    ba_entry = next(e.tick for e in events if e.leg == BA and e.kind == "admitted")
+    assert ba_entry <= bc_entry
+    assert blocked > 0
+
+
+def test_a_full_lane_lengthens_the_wait_at_the_intermediate_port() -> None:
+    _, nominal = run_transfer(False)
+    _, controlled = run_transfer(True)
+    assert controlled > nominal
 
 
 def test_recorder_counts_every_flight_of_a_reused_aircraft() -> None:
@@ -331,27 +361,24 @@ def run_both_ways(network: NetworkScene) -> int:
     return network.counts.delivered
 
 
-def test_shared_port_with_separate_lanes_carries_traffic_both_ways() -> None:
-    network = scene(SHARED_PORT_OFFSETS, reserve=0.2, width=STUDY_WIDTH)
+def test_shared_port_with_adjacent_lanes_carries_traffic_both_ways() -> None:
+    network = scene(reserve=0.2)
     assert run_both_ways(network) == 12
     assert not network.simulation.overlaps
 
 
-def test_overlapping_opposite_lanes_block_each_other() -> None:
-    """Two opposite lanes whose volumes overlap face each other head-on.
+def test_lanes_placed_by_hand_are_rejected() -> None:
+    """Opposite lanes that overlap faced each other head-on and stopped
+    (2b9dad0); D2-ADJ removes the case: only adjacent lanes are accepted."""
 
-    With the 50 m lane of the test helpers 15 m apart, each lane holds the
-    aircraft of the other as obstacles (derived obstacles, D1 of 2026-10-20)
-    and no package is delivered. This is the model behaving as specified;
-    the rule it implies (opposite lanes must not overlap) is open on D4b.
-    """
-
-    network = scene(SHARED_PORT_OFFSETS, reserve=0.2)
-    assert run_both_ways(network) == 0
+    corridors = hand_placed({AB: 0.0, BA: -15.0, BC: 0.0, CB: -15.0})
+    simulation = Simulation(list(corridors.values()))
+    with pytest.raises(ValueError, match="D2-ADJ"):
+        NetworkScene(simulation, corridors)
 
 
 def test_single_package_crosses_a_shared_port() -> None:
-    network = scene(SHARED_PORT_OFFSETS)
+    network = scene()
     network.add_aircraft(AB, aircraft("a1"))
     network.add_aircraft(BC, aircraft("b1"))
     network.feed(PACKAGE)
@@ -361,3 +388,35 @@ def test_single_package_crosses_a_shared_port() -> None:
         if network.counts.delivered and not network.simulation.missions:
             break
     assert network.counts == PackageCounts(1, 0, 0, 1)
+
+
+def test_two_way_corridors_place_adjacent_lanes_on_the_right() -> None:
+    forward, backward = two_way_corridors(
+        Position(vec(0.0)),
+        Position(vec(0.0, 100.0)),
+        width=10.0,
+        min_speed=5.0,
+        capacity_reserved=0.2,
+        operating_speed=15.0,
+    )
+    go, back = forward.lanes[0], backward.lanes[0]
+    # Travelling north, the right is east (+x); travelling south, west (-x).
+    assert go.origin == pytest.approx(vec(5.0, 0.0))
+    assert go.destiny == pytest.approx(vec(5.0, 100.0))
+    assert back.origin == pytest.approx(vec(-5.0, 100.0))
+    assert back.destiny == pytest.approx(vec(-5.0, 0.0))
+    assert go is not back and go.formation is not back.formation
+    assert go.length == back.length == pytest.approx(100.0)
+    # Adjacent, not overlapping: a body at the axis of one lane is outside
+    # the volume of the other.
+    center = aircraft("probe", vec(5.0, 50.0))
+    assert occupies(go, center)
+    assert not occupies(back, center)
+    with pytest.raises(ValueError, match="vertical"):
+        two_way_corridors(
+            Position(vec(0.0)),
+            Position(vec(0.0, 0.0, 50.0)),
+            width=10.0,
+            min_speed=5.0,
+            capacity_reserved=0.2,
+        )

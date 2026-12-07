@@ -16,7 +16,7 @@ from loom.config import (
 )
 from loom.metrics import TrafficRecorder, flight_key
 from loom.models.aircraft import Aircraft, AircraftId
-from loom.models.corridor import Corridor
+from loom.models.corridor import Corridor, two_way_corridors
 from loom.models.crossing import Crossing
 from loom.models.formation import Formation
 from loom.models.lane import NO_SPEED_CAP, Lane
@@ -134,4 +134,5 @@ __all__ = [
     "speed_for_slot",
     "start_mission",
     "tracking_error",
+    "two_way_corridors",
 ]

@@ -8,12 +8,15 @@ from types import MappingProxyType
 from typing import Literal
 
 from loom.models.aircraft import Aircraft, AircraftId
-from loom.models.corridor import Corridor
+from loom.models.corridor import Corridor, lane_side_offset
 from loom.models.mission import Mission
 from loom.simulation.admission import OriginQueue, admit
 from loom.simulation.simulation import Simulation, decision_interval
 
 Leg = tuple[str, str]
+
+ADJACENT_TOLERANCE = 1e-6
+"""Tolerance (m) of the lateral offset of a lane from its reference line."""
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,10 @@ class _Shipment:
 class NetworkScene:
     """A network and its fixed-itinerary dispatch policy on one Loom clock.
 
+    Each leg and its reverse share a reference line, and each lane runs half a
+    lane width to its right (D2-ADJ, ``loom.two_way_corridors``), so opposite
+    lanes are adjacent and cannot overlap.
+
     Advance the simulation through `step`. The scene owns dispatch of the
     aircraft assigned with `add_aircraft`; other traffic may share the world.
     """
@@ -72,6 +79,15 @@ class NetworkScene:
                 raise ValueError("Each directed leg must have a distinct reverse leg")
             if corridor not in simulation.corridors or len(corridor.lanes) != 1:
                 raise ValueError("Each leg must use one lane of this simulation")
+            lane = corridor.lanes[0]
+            offset = lane_side_offset(corridor, lane)
+            if abs(offset - lane.width / 2.0) > ADJACENT_TOLERANCE:
+                raise ValueError(
+                    f"Leg {(origin, destination)!r}: its lane must run half a lane "
+                    f"width to the right of the reference line (D2-ADJ); offset "
+                    f"{offset!r} m, width {lane.width!r} m. Build the legs with "
+                    "loom.two_way_corridors"
+                )
             for port, point in (
                 (origin, corridor.origin),
                 (destination, corridor.destination),
