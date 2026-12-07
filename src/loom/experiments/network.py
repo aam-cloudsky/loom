@@ -31,10 +31,12 @@ class PackageCounts:
     waiting: int
     in_flight: int
     delivered: int
+    lost: int = 0
+    """Packages on an aircraft lost in a collision (COL-LOSS)."""
 
 
 EventKind = Literal[
-    "queued", "requested", "admitted", "arrived", "delivered", "returned"
+    "queued", "requested", "admitted", "arrived", "delivered", "returned", "lost"
 ]
 
 
@@ -114,6 +116,8 @@ class NetworkScene:
         self._loaded: dict[AircraftId, _Shipment] = {}
         self._released: set[str] = set()
         self._delivered: set[str] = set()
+        self._lost: set[str] = set()
+        self.lost_aircraft: list[AircraftId] = []
         self.events: list[NetworkEvent] = []
 
     def add_aircraft(self, home_leg: Leg, aircraft: Aircraft) -> None:
@@ -145,6 +149,7 @@ class NetworkScene:
             waiting=sum(len(queue) for queue in self._waiting.values()),
             in_flight=len(self._loaded),
             delivered=len(self._delivered),
+            lost=len(self._lost),
         )
 
     def _record(
@@ -211,8 +216,33 @@ class NetworkScene:
             self._returns[return_leg].request(mission.aircraft, self.simulation.time)
             self._record("requested", return_leg, aircraft_id=aircraft_id)
 
+    def _accept_losses(
+        self, lost: tuple[tuple[Aircraft, Mission | None], ...]
+    ) -> None:
+        """Aircraft removed by a collision (COL-LOSS): their packages are lost
+        and their home ports keep one aircraft less."""
+
+        for aircraft, mission in lost:
+            aircraft_id = aircraft.id
+            if aircraft_id not in self._fleet:
+                continue
+            self.lost_aircraft.append(aircraft_id)
+            shipment = self._loaded.pop(aircraft_id, None)
+            if shipment is not None:
+                self._lost.add(shipment.package.id)
+                self._record("lost", shipment.leg, shipment.package.id, aircraft_id)
+                continue
+            self._returning.discard(aircraft_id)
+            leg = self._fleet[aircraft_id]
+            if mission is not None:
+                leg = (leg[1], leg[0])
+            self._record("lost", leg, aircraft_id=aircraft_id)
+
     def step(self) -> None:
         """Advance one network decision interval."""
         decision_interval(
-            self.simulation, self._dispatch, on_arrivals=self._accept_arrivals
+            self.simulation,
+            self._dispatch,
+            on_arrivals=self._accept_arrivals,
+            on_losses=self._accept_losses,
         )

@@ -7,10 +7,13 @@ import pytest
 from helpers import aircraft, lane, vec
 from loom import (
     Corridor,
+    NullPilot,
     Position,
     Simulation,
     SimulationConfig,
     TrafficRecorder,
+    Velocity,
+    activate,
     flight_key,
     two_way_corridors,
 )
@@ -143,7 +146,9 @@ def test_feed_validates_entire_itinerary_before_release() -> None:
 
 def check_balance(network: NetworkScene) -> None:
     counts = network.counts
-    assert counts.released == counts.waiting + counts.in_flight + counts.delivered, (
+    assert counts.released == (
+        counts.waiting + counts.in_flight + counts.delivered + counts.lost
+    ), (
         network.simulation.decisions,
         counts,
         network.events[-4:],
@@ -420,3 +425,43 @@ def test_two_way_corridors_place_adjacent_lanes_on_the_right() -> None:
             min_speed=5.0,
             capacity_reserved=0.2,
         )
+
+
+def intruder_on(network: NetworkScene, leg: Leg, at: float, speed: float) -> None:
+    """A NullPilot aircraft flying head-on along the axis of the lane of ``leg``."""
+
+    lane_ = network.corridors[leg].lanes[0]
+    activate(
+        network.simulation.registry,
+        aircraft("intruder", pilot=NullPilot()),
+        Position(lane_.origin + lane_.direction * at),
+        Velocity(-lane_.direction * speed),
+    )
+
+
+def test_a_package_on_a_lost_carrier_is_lost_and_the_fleet_shrinks() -> None:
+    network = scene()
+    network.add_aircraft(AB, aircraft("a1"))
+    network.feed(PACKAGE)
+    network.step()
+    assert network.counts == PackageCounts(1, 0, 1, 0)
+    intruder_on(network, AB, at=100.0, speed=15.0)
+    for _ in range(300):
+        network.step()
+        check_balance(network)
+        if network.counts.lost:
+            break
+    assert network.counts == PackageCounts(1, 0, 0, 0, 1)
+    assert network.lost_aircraft == ["a1"]
+    assert network.simulation.registry.lost_ids == {"a1", "intruder"}
+    assert [(e.kind, e.leg, e.package_id, e.aircraft_id) for e in network.events][
+        -1
+    ] == ("lost", AB, "p1", "a1")
+    # The home port of a1 has no aircraft left: a new package waits forever.
+    network.feed(Package("p2", ("A", "B")))
+    for _ in range(300):
+        network.step()
+        check_balance(network)
+    assert network.counts == PackageCounts(2, 1, 0, 0, 1)
+    requests = [e for e in network.events if e.kind == "requested"]
+    assert not any(e.package_id == "p2" for e in requests)
