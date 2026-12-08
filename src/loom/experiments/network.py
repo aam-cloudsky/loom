@@ -142,6 +142,11 @@ class NetworkScene:
         self._released.add(package.id)
         self._enqueue(_Shipment(package))
 
+    def waiting_on(self, leg: Leg) -> int:
+        """Packages waiting for a flight on ``leg`` (requested or not)."""
+
+        return len(self._waiting[leg])
+
     @property
     def counts(self) -> PackageCounts:
         return PackageCounts(
