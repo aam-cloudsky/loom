@@ -68,6 +68,9 @@ Full discussions are kept outside the repository, in `references/raw/discussions
 | D-19 | 2026-11-11 | Experiment toolset inside Loom (`loom.experiments`); Heddle retired | active | §6 |
 | D-20 | 2026-11-11 | Lane of the crossing study: 5000 m × 10 m | active | §6 |
 | D-21 | 2026-12-07 | Aircraft re-use is opt-in; arrivals handed to the caller before dispatch; the recorder counts flights | active | §7 |
+| D-22 | 2026-12-07 | The two lanes of a corridor are adjacent and derived from its reference line | active | §8 |
+| D-23 | 2026-12-08 | Counting rules of a network run: throughput windows, blocking, interlock, delays, collision rates | active | §8 |
+| D-24 | 2026-12-07 | A collision removes both aircraft from the flight (supersedes the detect-only overlap of FR-W5) | active | §8 |
 
 ## 3. Decisions of the third review round (2026-10-17)
 
@@ -349,4 +352,33 @@ Source: Loom issue #16 (D4a of the roadmap): a package carried A → B → C on 
   - Re-use by default: would silently change what existing experiments count.
   - Keying the recorder by aircraft id and resetting on re-entry: loses the first flight.
 - **Examples.** (+) `a1` flies AB loaded and BA empty; the recorder has `a1` and `a1#2`, and the completion of the first equals the entry of the second. (−) Re-activating an aircraft that is still active raises "already registered".
-- **Geometry, an open rule for D4b.** The D4a fixture keeps its lanes far apart so that it checks the dispatch. With the 10 m lane of D-20, the two lanes of each corridor 15 m apart and both corridors meeting at B, twelve packages in both directions are delivered with no overlap (`tests/test_network.py::test_shared_port_with_separate_lanes_carries_traffic_both_ways`). With the 50 m lane of the test helpers 15 m apart, the opposite lanes overlap: each lane holds the aircraft of the other as obstacles and nothing is delivered (`::test_overlapping_opposite_lanes_block_each_other`). A first reading on 2026-12-07 blamed the shared port; the lane overlap is the cause. Whether Loom should reject opposite lanes that overlap is open on D4b.
+- **Geometry, resolved by D-22.** With the 50 m lane of the test helpers 15 m apart, opposite lanes overlapped: each lane held the aircraft of the other as obstacles and nothing was delivered. A first reading on 2026-12-07 blamed the shared port; the lane overlap was the cause. D-22 makes the lanes adjacent and rejects any other layout; with adjacent lanes a shared port carries twelve packages in both directions (`tests/test_network.py::test_shared_port_with_adjacent_lanes_carries_traffic_both_ways`).
+
+## 8. Crossing corridors (2026-12-07 and 2026-12-08)
+
+Source: Loom issue #19 (D4b of the roadmap): two corridors crossing in one simulation. Decisions D1 of 2026-10-20 (derived obstacles; collisions possible and measured; one altitude layer), D2-ADJ, COL-LOSS and P10 of the thesis atlas.
+
+### D-22. The two lanes of a corridor are adjacent and derived from its reference line
+- **Decision.** `loom.two_way_corridors(a, b, width=..., ...)` builds the two directed corridors of a reference line; each lane runs half a lane width to the right of its direction of travel, so the axes are one lane width apart and the volumes touch without overlapping. `NetworkScene` rejects a leg whose lane is not placed this way. Supersedes the offset of D2 (2026-10-20), d_safe + 2r ≈ 60 m.
+- **For (+).** Opposite lanes cannot overlap. With overlapping lanes each lane held the aircraft of the other as obstacles and the traffic stopped head-on (2b9dad0).
+- **Against (−).** Aircraft of opposite lanes pass about 10 m apart, inside d_safe, and the pilot's repulsion acts between them. The port becomes shared: `entry_clear` counts every active aircraft near a lane entry, so a departure waits for an aircraft leaving on the adjacent lane (139 decisions in the D4a nominal case).
+- **Rejected.** Lanes placed by the caller (allows overlap); the offset of D2 (wide corridors).
+- **Right-hand traffic** is an engineering choice of D4b: the lane is on the right of its direction of travel.
+
+### D-23. Counting rules of a network run
+- **Decision** (rules by the author on 2026-12-07, numbers accepted on 2026-12-08; `loom.experiments.network_measures`):
+  - arrivals of each lane are counted in windows of 60 s of simulated time;
+  - a window is an abrupt drop when the lane delivers less than half of the same window of a paired run (same demand and seed, no crossing corridor) while work waits for the lane;
+  - a lane is blocked in a window when it delivers nothing during the whole window while work waits at every boundary of it; two crossing lanes blocked in the same window are an interlock;
+  - the delay of a flight is its time from admission to arrival minus its free time (length over operating speed); the impact of a crossing is the share of flights above the 95th percentile of the delays of the paired run;
+  - collisions are onsets of contact, reported per thousand passages through the crossing and per flight hour.
+- **For (+).** Blocking is read from what the network delivers, not counted as discrete events; the paired run separates the effect of the crossing from the demand; normalized rates compare runs with different traffic.
+- **Against (−).** The window and the ratio are conventions; a blocking shorter than a window is seen only as a drop.
+- **Rejected.** Counting blockings as events (when a wait becomes a blocking has no natural answer); a threshold of the mean plus one standard deviation on flight time (about 16% of flights exceed it with no blocking, and flight times have a long right tail); a raw count of collisions per period.
+
+### D-24. A collision removes both aircraft from the flight
+- **Decision.** Contact is a surface clearance below zero. The simulation records the onset of each contact (`Simulation.collisions`, one record per pair and episode) at the physics step where it starts. At the next decision boundary `decision_interval` takes both aircraft out of the flight (`Simulation.remove_lost`, `scenario.lose`) before completing arrivals, and hands them to `on_losses`. A lost aircraft stays registered (`AircraftRegistry.lost_ids`), is never active again and cannot be reused. A default of the engine, decided by the author (COL-LOSS). Supersedes the detect-only response of FR-W5 for contacts; `detect_overlaps` still records overlaps.
+- **For (+).** Two drones that touch fall; they do not keep flying overlapped. The registry keeps them, as the arm and disarm toggle it came from: nothing is deleted.
+- **Against (−).** Bodies overlap for at most one decision interval (1/15 s) before the removal, because activation and deactivation happen only at boundaries. Detection at every physics step costs time: +2% to +13% on the six golden scenarios, of the order of the spread of the machine; trajectories bit-identical.
+- **Consequences.** `TrafficRecorder` records lost flights apart from completed ones; `StudyMeasures` counts losses apart from completions; `IntruderProcess` retires a lost intruder; `NetworkScene` counts the package of a lost carrier as lost (released = waiting + in flight + delivered + lost) and the fleet of its port shrinks.
+- **Open finding for the author.** Two compliant aircraft that reach a crossing within about 0.3 s of each other touch: each enters the volume of the other's lane at the same boundary, too late to stop (`tests/test_crossing_network.py`, F2; and after an interlock, `tests/test_network_measures.py`, a strict xfail). D1 allows it. Whether the model should prevent it is not decided here.
