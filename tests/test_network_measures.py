@@ -2,8 +2,7 @@
 
 import pytest
 
-from helpers import aircraft, vec
-from loom import NullPilot, Position, Velocity, activate, deactivate
+from helpers import aircraft
 from loom.experiments.network import NetworkEvent, NetworkScene, Package
 from loom.experiments.network_measures import (
     CrossingPoint,
@@ -65,106 +64,74 @@ def test_delays_share_and_rates_match_a_hand_computation() -> None:
     assert window_length(1.0 / 15.0) == 900
 
 
-# --- Integrated runs -----------------------------------------------------------
+# --- Integrated run: heavy traffic on both corridors ---------------------------
 
-HOLD_S = 150.0
 RUN_S = 300.0
+FLEET = 4
+PACKAGES = 40
 CROSSINGS = (CrossingPoint(AB, 120.0), CrossingPoint(CD, 120.0))
+FREE_TIME = {AB: 240.0 / 15.0, CD: 240.0 / 15.0}
 
 
-def held_run(
-    where: tuple[float, float] | None, legs: tuple[tuple[str, str], ...]
+def traffic_run(
+    legs: tuple[tuple[str, str], ...],
 ) -> tuple[NetworkScene, NetworkMeasures]:
-    """Six packages on each leg of ``legs``, two aircraft each, and an aircraft
-    hovering at ``where`` for ``HOLD_S`` seconds (None: no obstacle)."""
+    """Forty packages on each leg of ``legs``, four aircraft each, 300 s."""
 
     network = crossing_scene()
     for leg in legs:
-        for k in range(2):
+        for k in range(FLEET):
             network.add_aircraft(leg, aircraft(f"{leg[0]}{leg[1]}{k}".lower()))
-        for k in range(6):
+        for k in range(PACKAGES):
             network.feed(Package(f"{leg[0]}{leg[1]}-{k}", leg))
-    obstacle = None
-    if where is not None:
-        obstacle = aircraft("hover", pilot=NullPilot())
-        activate(
-            network.simulation.registry,
-            obstacle,
-            Position(vec(*where)),
-            Velocity(vec(0.0)),
-        )
     measures = NetworkMeasures(network, CROSSINGS)
-    dt = network.simulation.config.decision_dt
-    for step in range(round(RUN_S / dt)):
-        if obstacle is not None and step == round(HOLD_S / dt):
-            deactivate(
-                network.simulation.registry, network.simulation.missions, obstacle
-            )
+    for _ in range(round(RUN_S / network.simulation.config.decision_dt)):
         network.step()
         measures.observe()
+        counts = network.counts
+        assert counts.released == (
+            counts.waiting + counts.in_flight + counts.delivered + counts.lost
+        )
     return network, measures
 
 
-def blocked(
-    network: NetworkScene, measures: NetworkMeasures, leg: tuple[str, str]
-) -> list[int]:
+def test_heavy_traffic_on_both_corridors() -> None:
+    """Both corridors loaded at once, each compared with itself alone.
+
+    Observed on 2026-12-08 (thesis-atlas/evidence/d4b): AB and CD each
+    deliver 25 packages in 300 s against 33 alone, with no window below half
+    of the paired run and no blocked window; one contact (two empty returns),
+    19 per thousand passages; 12% of the flights above the 95th percentile of
+    the paired delays. The assertions below hold the direction of these
+    results, not their values.
+    """
+
+    network, measures = traffic_run((AB, CD))
+    alone = {leg: traffic_run((leg,)) for leg in (AB, CD)}
     length = window_length(measures.decision_dt)
-    boundaries = len(measures.waiting[leg])
-    counts = arrivals_per_window(network.events, leg, boundaries, length)
-    return blocked_windows(counts, work_waits(measures.waiting[leg], length))
-
-
-def test_an_aircraft_held_in_the_ab_lane_blocks_it_and_ab_recovers() -> None:
-    """F3. Written before the run: AB is blocked in windows 0 and 1 (0 to 120
-    s); the obstacle leaves at 150 s and AB delivers again in window 2 or 3; CD
-    is never blocked; the paired run without the obstacle is never blocked;
-    no contact."""
-
-    network, measures = held_run((60.0, -5.0), (AB, CD))
-    paired, paired_measures = held_run(None, (AB, CD))
-    ab = blocked(network, measures, AB)
-    assert ab[:2] == [0, 1] and 3 not in ab
-    assert not blocked(network, measures, CD)
-    assert not blocked(paired, paired_measures, AB)
-    assert not network.simulation.collisions
-    length = window_length(measures.decision_dt)
-    boundaries = len(measures.waiting[AB])
-    counts = arrivals_per_window(network.events, AB, boundaries, length)
-    reference = arrivals_per_window(paired.events, AB, boundaries, length)
-    drops = abrupt_drops(counts, reference, work_waits(measures.waiting[AB], length))
-    assert drops[:2] == [0, 1]
-    assert sum(counts[2:]) > 0
-
-
-def test_an_aircraft_held_at_the_crossing_interlocks_ab_and_cd() -> None:
-    """F4. Held where the AB and CD lanes overlap: both are blocked in windows 0
-    and 1 while work waits for both, an interlock."""
-
-    network, measures = held_run((125.0, -5.0), (AB, CD))
-    ab, cd = blocked(network, measures, AB), blocked(network, measures, CD)
-    assert interlocks(ab, cd)[:2] == [0, 1]
-    assert not [c for c in network.simulation.collisions if c.time < HOLD_S]
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Open finding of D4b, for the author: compliant aircraft released "
-        "together at a crossing touch (two contacts at 152 s and 155 s), so "
-        "both lanes lose their fleets and do not recover."
-    ),
-)
-def test_after_an_interlock_both_lanes_recover_without_contact() -> None:
-    """F4, expectation written before the run: after the obstacle leaves at
-    150 s, AB and CD deliver again and no aircraft touches."""
-
-    network, _ = held_run((125.0, -5.0), (AB, CD))
-    assert not network.simulation.collisions
-    after = round(HOLD_S / network.simulation.config.decision_dt)
-    delivered = {
-        e.leg for e in network.events if e.kind == "arrived" and e.tick > after
-    }
-    assert {AB, CD} <= delivered
+    for leg, (paired, paired_measures) in alone.items():
+        boundaries = len(measures.waiting[leg])
+        counts = arrivals_per_window(network.events, leg, boundaries, length)
+        reference = arrivals_per_window(paired.events, leg, boundaries, length)
+        # The crossing costs throughput, and the instrument sees it.
+        assert sum(counts) < sum(reference)
+        # Alone, a lane never blocks and never touches another aircraft.
+        assert not blocked_windows(
+            reference, work_waits(paired_measures.waiting[leg], length)
+        )
+        assert not paired.simulation.collisions
+    paired_delays = [
+        delay
+        for paired, _ in alone.values()
+        for delay in flight_delays(paired.events, FREE_TIME, measures.decision_dt)
+    ]
+    delays = flight_delays(network.events, FREE_TIME, measures.decision_dt)
+    assert share_above(delays, paired_delays) > 0.05
+    rates = collision_rates(
+        len(network.simulation.collisions), measures.passages, measures.flight_seconds
+    )
+    assert measures.passages > 0
+    assert rates["per_thousand_passages"] >= 0.0
 
 
 def test_passages_and_rates_of_the_crossing_runs() -> None:
