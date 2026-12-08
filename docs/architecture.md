@@ -446,8 +446,8 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
 - `activate` rejects an aircraft that is already registered, even if inactive, unless `reuse_aircraft=True` and the registered object is the same and inactive (D-21).
 - `Simulation` rejects duplicated corridors and lanes. `decision_interval` rejects missions on corridors outside the simulation. `Corridor` requires its lanes to run along its axis (a lateral offset is allowed).
 - **Consumer hooks:**
-  - `decision_interval(sim, dispatch=None, on_physics_step=None, *, on_arrivals=None)` and `run(sim, duration, dispatch, on_interval, on_physics_step)`;
-  - `on_arrivals` receives the missions completed at the boundary, before `dispatch` (D-21), so a policy can hand a package over and request the next flight in the same decision;
+  - `decision_interval(sim, dispatch=None, on_physics_step=None, *, on_arrivals=None, on_losses=None)` and `run(sim, duration, dispatch, on_interval, on_physics_step)`;
+  - `on_losses` receives the aircraft removed by a collision at the boundary (D-24), then `on_arrivals` the missions completed there, both before `dispatch` (D-21), so a policy can hand a package over and request the next flight in the same decision;
   - `dispatch` is the caller's policy, applied after completions and before decisions;
   - the observers are read-only.
 - Obstacles are derived (§5) since `b98e274`. With no obstacle present the behavior is bit-identical to the golden master.
@@ -528,6 +528,7 @@ X1 does **not** pass just because the aircraft arrives. Tracking errors are meas
   - `OriginQueue` (FIFO), retried at every decision boundary through `admit`; `AdmissionRecord.depart_delay` as SUMO's `departDelay`.
 - **Metrics (FR-E1, FR-E5)**, `metrics.py`: `TrafficRecorder` samples at the end of every decision interval (throughput, traversal time, mean travel and instant speed, minimum clearance, arrivals, occupancy). Entry and completion are stamped at the boundary where the mission starts or is removed; the minimum clearance is over all pairs; the mean travel speed is total distance over total time, per mission (definitions: `docs/equations.md` §11). These three points were corrected in `720e1df` after an external review; re-running M3 changed only the mean travel speed (+0.3 %) and the traversal times (−1/15 s), not the table below. Safety definitions: *collision* = surface clearance < 0; *loss of separation* = consecutive aircraft (by progress) whose longitudinal surface gap is below the follower's d(v).
 - **Overlap detection (FR-W5, detect only)**: `SimulationConfig.detect_overlaps` records an `Overlap` for every overlapping pair at every physics step in `Simulation.overlaps`; the run continues.
+- **Collision loss (D-24)**: independently of `detect_overlaps`, the simulation records the onset of every contact in `Simulation.collisions` and removes both aircraft from the flight at the next decision boundary; they stay registered as lost.
 - Demand (Poisson arrivals) is a consumer policy (`examples/m3_flow/run.py`).
 
 > **Superseded result.** Obtained with the previous pilot law (M3 always entered at v_min). Current results: §12.6.

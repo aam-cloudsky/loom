@@ -148,6 +148,7 @@ class TrafficRecorder:
     simulation: Simulation
     entered: dict[str, float] = field(default_factory=dict)
     completed: dict[str, float] = field(default_factory=dict)
+    lost: dict[str, float] = field(default_factory=dict)
     entry_progress: dict[str, tuple[float, float]] = field(default_factory=dict)
     distance_to_arrival: dict[str, float] = field(default_factory=dict)
     min_clearance: float = np.inf
@@ -183,6 +184,8 @@ class TrafficRecorder:
             now = sim.missions.get(aircraft_id)
             if now is mission:
                 observed[aircraft_id] = (mission, key)
+            elif aircraft_id in sim.registry.lost_ids:
+                self.lost.setdefault(key, boundary)
             else:
                 self.completed.setdefault(key, boundary)
         for aircraft_id in sorted(current):
@@ -353,6 +356,8 @@ class TrafficRecorder:
             "mean_occupancy": self.occupancy.mean if self.occupancy.count else 0.0,
             "max_occupancy": int(self.occupancy.maximum) if self.occupancy.count else 0,
             "floor_intrusions": len(sim.floor_intrusions),
+            "lost": len(self.lost),
+            "collision_onsets": len(sim.collisions),
         }
 
 

@@ -126,6 +126,7 @@ class StudyMeasures:
         }
         self._breaches: dict[str, set[tuple[str, str]]] = {}
         self.completions = 0
+        self.losses = 0
         self.latency: dict[str, list[float]] = {"all": [], "braked": [], "other": []}
         self.event_counts: dict[str, int] = {}
         self.tracking = RunningStat()
@@ -148,7 +149,10 @@ class StudyMeasures:
             )
         current = set(sim.missions)
         for name in [n for n in self.flights if n not in current]:
-            self._complete(name, boundary)
+            if name in sim.registry.lost_ids:
+                self._lose(name, boundary)
+            else:
+                self._complete(name, boundary)
         for name in current - self.flights.keys():
             mission = sim.missions[name]
             self.flights[name] = _Flight(
@@ -201,6 +205,13 @@ class StudyMeasures:
             if record.lane_entry <= now <= record.lane_exit + RECENT_INTRUSION_S:
                 return record.id
         return None
+
+    def _lose(self, name: str, boundary: float) -> None:
+        """A flight ended by a collision (COL-LOSS): counted apart, no latency."""
+
+        self.flights.pop(name)
+        if boundary >= self.warmup:
+            self.losses += 1
 
     def _complete(self, name: str, boundary: float) -> None:
         flight = self.flights.pop(name)
@@ -355,6 +366,7 @@ class StudyMeasures:
             if window > 0
             else math.nan,
             "completions": self.completions,
+            "losses": self.losses,
             "latency_s": {
                 group: stats(values) for group, values in self.latency.items()
             },

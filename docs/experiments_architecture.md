@@ -111,9 +111,12 @@ Warm-up and horizon are determined from data, not fixed in advance:
 - `add_aircraft(home_leg, aircraft)`: the aircraft belongs to the origin port of its home leg and flies only that leg loaded and its reverse empty (N13, N14).
 - `feed(package)`: a package with a fixed itinerary of existing legs (N12) joins the demand queue of its first port. It stays waiting until its flight is admitted (N7, N8).
 - `step()`: one decision interval. Arrivals are handed over first (`on_arrivals`, D-21): a package that reaches an intermediate port joins that port's queue, and the aircraft requests its empty return. Returns are admitted before loaded flights of the same leg. Every step appends `NetworkEvent` records (queued, requested, admitted, arrived, delivered, returned) with the decision index.
-- `counts`: released = waiting + in flight + delivered at every boundary.
+- `counts`: released = waiting + in flight + delivered + lost at every boundary; the package of a carrier lost in a collision is lost (D-24).
+- The legs are built with `loom.two_way_corridors`, which places each lane half a lane width to the right of its reference line (D-22); other layouts are rejected.
 
-Observers must key per-mission records by flight, not by aircraft id (`flight_key`, D-21). Opposite lanes must not overlap: if their volumes overlap, each holds the aircraft of the other as obstacles and the traffic stops (`tests/test_network.py::test_overlapping_opposite_lanes_block_each_other`); with separate lanes a shared port carries traffic both ways. Whether Loom checks this is open on D4b.
+`network_measures.py` applies the counting rules of D-23 to a network run: `NetworkMeasures` records waiting work, passages through a crossing and flight time at each boundary, and its functions give the arrivals per window, the abrupt drops against a paired run, the blocked windows, the interlocks, the delays and the collision rates.
+
+Observers must key per-mission records by flight, not by aircraft id (`flight_key`, D-21). Opposite lanes are adjacent and never overlap (D-22); with overlapping lanes each held the aircraft of the other as obstacles and the traffic stopped. A shared port carries traffic both ways (`tests/test_network.py::test_shared_port_with_adjacent_lanes_carries_traffic_both_ways`).
 
 ## 5. Run folder
 

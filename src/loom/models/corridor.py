@@ -14,10 +14,12 @@ from functools import cached_property
 
 import numpy as np
 
-from loom.models.lane import Lane
-from loom.models.quantities import Position
+from loom.models.formation import Formation
+from loom.models.lane import NO_SPEED_CAP, Lane
+from loom.models.quantities import Position, Speed
 
 GEOMETRY_TOLERANCE = 1e-9
+_VERTICAL = np.array([0.0, 0.0, 1.0])
 
 
 @dataclass(eq=False)
@@ -73,3 +75,63 @@ class Corridor:
         """
 
         return self.progress(position) >= self.length
+
+
+def right_of(direction: np.ndarray) -> np.ndarray:
+    """Unit horizontal vector to the right of a direction of travel."""
+
+    right = np.cross(direction, _VERTICAL)
+    norm = float(np.linalg.norm(right))
+    if norm < GEOMETRY_TOLERANCE:
+        raise ValueError("a vertical axis has no horizontal right side")
+    return right / norm
+
+
+def lane_side_offset(corridor: Corridor, lane: Lane) -> float:
+    """Signed lateral offset of a lane from the corridor axis (right positive)."""
+
+    return float(np.dot(lane.origin - corridor.origin, right_of(corridor.direction)))
+
+
+def two_way_corridors(
+    a: Position,
+    b: Position,
+    *,
+    width: float,
+    min_speed: float,
+    capacity_reserved: float,
+    operating_speed: float = NO_SPEED_CAP,
+) -> tuple[Corridor, Corridor]:
+    """The two directed corridors of the reference line from ``a`` to ``b`` (D2-ADJ).
+
+    Each direction has one lane, of ``width``, whose axis runs half a lane
+    width to the right of the reference line in its direction of travel. The
+    two lanes are adjacent: their axes are one lane width apart, and their
+    volumes touch without overlapping. The caller gives the reference line and
+    the lane parameters; Loom places the lanes.
+    """
+
+    if not width > 0.0:
+        raise ValueError(f"width must be > 0, got {width!r}")
+    start = np.array(a, dtype=float)
+    end = np.array(b, dtype=float)
+    corridors = []
+    for origin, destination in ((start, end), (end, start)):
+        span = destination - origin
+        length = float(np.linalg.norm(span))
+        if length == 0.0:
+            raise ValueError("Corridor origin and destination must be different")
+        shift = right_of(span / length) * (width / 2.0)
+        lane = Lane(
+            origin=Position(origin + shift),
+            destiny=Position(destination + shift),
+            width=width,
+            min_speed=Speed(min_speed),
+            capacity_reserved=capacity_reserved,
+            formation=Formation(),
+            operating_speed=Speed(operating_speed),
+        )
+        corridors.append(
+            Corridor(Position(origin.copy()), Position(destination.copy()), [lane])
+        )
+    return corridors[0], corridors[1]
