@@ -245,6 +245,39 @@ def test_a_client_that_does_not_read_does_not_delay_the_run(client: TestClient) 
         assert state["subscribers"] == 1
 
 
+def test_the_service_answers_while_the_run_is_slower_than_the_rate_asked(
+    client: TestClient,
+) -> None:
+    """A rate no machine reaches: the worker never sleeps. The state, a new
+    subscription and the commands must still answer at once."""
+
+    session = open_session(client, crossing(fleet=2, interval=1.0))
+    client.post(f"/sessions/{session}/start", json={"rate": 100000.0})
+    with client.websocket_connect(f"/sessions/{session}/stream") as stream:
+        stream.receive_json()
+        last = 0.0
+        for _ in range(40):
+            began = time.monotonic()
+            state = client.get(f"/sessions/{session}").json()
+            assert time.monotonic() - began < 1.0
+            assert state["mode"] == "running" and state["time"] >= last
+            last = state["time"]
+        assert last > 0.0 and state["rate_reached"] < 100000.0
+        stream.send_json({"type": "subscribe", "period": 0.5})
+        first = stream.receive_json()
+        second = stream.receive_json()
+        assert first["type"] == second["type"] == "frame"
+        assert second["time"] > first["time"]
+        stream.send_json({"type": "subscribe", "period": 2.0})
+        began = time.monotonic()
+        assert client.post(f"/sessions/{session}/pause").json()["mode"] == "paused"
+        assert time.monotonic() - began < 2.0
+    check = client.get(f"/sessions/{session}").json()["packages"]
+    assert check["released"] == (
+        check["waiting"] + check["in_flight"] + check["delivered"] + check["lost"]
+    )
+
+
 def test_an_unknown_session_refuses_the_stream(client: TestClient) -> None:
     from starlette.websockets import WebSocketDisconnect
 

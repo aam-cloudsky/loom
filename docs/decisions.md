@@ -407,6 +407,7 @@ Source: Loom issue #21 (FF1 of the roadmap): the service of Loom for a network. 
   - The stream sends `hello`, then frames of the aircraft channel after `subscribe` with a period in simulated seconds. The sequence number counts the frames of that stream. Only the latest frame is kept for a client that does not read.
 - **For (+).** A slow client never delays the run. The run is the same whatever the pacing: the clock decides when a decision interval runs, never what it computes, so two equal sessions give equal frames.
 - **Against (−).** A client that falls behind loses frames; it sees the gap in the sequence numbers.
+- **Threads.** While a run is running only the worker touches the session, and it takes no lock. A reader gets the state the worker published after its last decision interval. A first version held one lock around each decision interval: when the machine was slower than the rate asked the worker never slept, the readers starved, and the service stopped answering (found with the network of 16 corridors at rate 20; `tests/test_service_app.py::test_the_service_answers_while_the_run_is_slower_than_the_rate_asked`).
 - **Not done here.** The stepped clock (advance N intervals), the log of commands with replay bit for bit, and channels other than aircraft.
 
 ### D-28. The pace of a network run (a measurement)

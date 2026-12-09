@@ -8,6 +8,12 @@ recover lost time. ``pause`` takes effect at the next decision boundary.
 Frames go to subscribers through a callback each one provides. The worker
 never waits for a subscriber: a slow client loses frames, and the sequence
 number of its stream shows how many.
+
+Threads. While a run is running, only the worker touches the session. It
+takes no lock: a worker that is slower than the rate asked never sleeps, and
+a lock it held in a loop would starve every reader. A reader gets the state
+the worker published after its last decision interval. Commands exclude each
+other with one lock, and those that change the session stop the worker first.
 """
 
 import threading
@@ -56,10 +62,13 @@ class PacedRun:
         self.mode = IDLE
         self.rate_asked = 0.0
         self.rate_reached = 0.0
+        # Held by commands only, never by the worker.
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._subscribers: list[Subscriber] = []
+        # Replaced, never changed in place: the worker reads it with no lock.
+        self._subscribers: tuple[Subscriber, ...] = ()
+        self._published: dict[str, Any] = self.session.state()
 
     # Commands -------------------------------------------------------------
 
@@ -82,17 +91,16 @@ class PacedRun:
         with self._lock:
             if self.mode != RUNNING:
                 raise ModeError(f"cannot pause a session that is {self.mode}")
-        self._halt()
-        with self._lock:
+            self._halt()
             self.mode = PAUSED
 
     def reset(self) -> None:
         with self._lock:
             if self.mode == CLOSED:
                 raise ModeError("cannot reset a session that is closed")
-        self._halt()
-        with self._lock:
+            self._halt()
             self.session = Session(self.description)
+            self._published = self.session.state()
             self.mode = IDLE
             self.rate_asked = 0.0
             self.rate_reached = 0.0
@@ -101,10 +109,10 @@ class PacedRun:
                     self._send(subscriber)
 
     def close(self) -> None:
-        self._halt()
         with self._lock:
+            self._halt()
             self.mode = CLOSED
-            subscribers, self._subscribers = self._subscribers, []
+            subscribers, self._subscribers = self._subscribers, ()
         for subscriber in subscribers:
             subscriber.deliver({"type": "closed"})
 
@@ -116,6 +124,7 @@ class PacedRun:
         if thread is not None and thread is not threading.current_thread():
             thread.join()
         self._thread = None
+        self._published = self.session.state()
 
     # Stream ---------------------------------------------------------------
 
@@ -123,21 +132,28 @@ class PacedRun:
         with self._lock:
             if self.mode == CLOSED:
                 raise ModeError("the session is closed")
-            self._subscribers.append(subscriber)
+            self._subscribers = (*self._subscribers, subscriber)
 
     def detach(self, subscriber: Subscriber) -> None:
         with self._lock:
-            if subscriber in self._subscribers:
-                self._subscribers.remove(subscriber)
+            self._subscribers = tuple(
+                s for s in self._subscribers if s is not subscriber
+            )
 
     def subscribe(self, subscriber: Subscriber, period: float) -> None:
-        """Start (or change) the frames of a stream; the first is sent at once."""
+        """Start (or change) the frames of a stream; the first is sent at once.
+
+        While the run is running the worker sends it, at its next decision
+        boundary: only the worker reads the session then.
+        """
 
         if not period > 0.0:
             raise ValueError(f"period must be > 0, got {period!r}")
         with self._lock:
+            subscriber.due = -1.0
             subscriber.period = float(period)
-            self._send(subscriber)
+            if self.mode != RUNNING:
+                self._send(subscriber)
 
     def unsubscribe(self, subscriber: Subscriber) -> None:
         with self._lock:
@@ -160,16 +176,17 @@ class PacedRun:
     # State ----------------------------------------------------------------
 
     def state(self) -> dict[str, Any]:
-        with self._lock:
-            state = self.session.state()
-            state.update(
-                session=self.identifier,
-                mode=self.mode,
-                rate_asked=self.rate_asked,
-                rate_reached=round(self.rate_reached, 3),
-                subscribers=len(self._subscribers),
-            )
-            return state
+        """The state at the last decision boundary. It never waits for the worker."""
+
+        state = dict(self._published)
+        state.update(
+            session=self.identifier,
+            mode=self.mode,
+            rate_asked=self.rate_asked,
+            rate_reached=round(self.rate_reached, 3),
+            subscribers=len(self._subscribers),
+        )
+        return state
 
     # Worker ---------------------------------------------------------------
 
@@ -188,10 +205,10 @@ class PacedRun:
                 # The machine is slower than the rate asked: do not owe time.
                 wall_start = now
                 sim_start = self.session.time
-            with self._lock:
-                self.session.step()
-                self._publish()
-                simulated = self.session.time
+            self.session.step()
+            self._publish()
+            self._published = self.session.state()
+            simulated = self.session.time
             now = time.monotonic()
             samples.append((now, simulated))
             while len(samples) > 2 and now - samples[0][0] > RATE_WINDOW:
