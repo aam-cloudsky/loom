@@ -21,6 +21,7 @@ Start here. Every document in this repository has one of four statuses:
 8. [`architecture.md` §13](architecture.md#13-open-questions) — open questions.
 9. [`decisions.md`](decisions.md) — the decision history: every decision with its motivation for and against, trade-offs, rejected options and examples, in order, so the direction of the project is visible.
 10. [`testing.md`](testing.md) — test categories: unit, regression, acceptance, experiment (verification vs validation).
+11. [`service.md`](service.md): Loom as a process of its own: the description of a network, the commands over HTTP and the frames over a WebSocket.
 
 ## Status of every document
 
@@ -33,6 +34,7 @@ Start here. Every document in this repository has one of four statuses:
 | `equations.md` | current | replaces `legacy/flight_dynamics_docs/equations.md` |
 | `decisions.md` | current | decision history (newest last); every new decision is appended there |
 | `testing.md` | current | test categories (decision A4) |
+| `service.md` | current | the protocol of `loom.service` (issue 21); the names of the endpoints and of the messages |
 | `analysis/x1_compliant_pilot.md` | analysis | pilot law up to `720e1df`; replaced on 2026-10-17 (`397d5de`), see its outcome note |
 | `../examples/README.md` | current | |
 | `implementation/slice-*.md` | historical | slice records of the earlier, Reed-era work |
