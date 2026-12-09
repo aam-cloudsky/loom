@@ -14,7 +14,7 @@ from pathlib import Path
 CORE = Path(__file__).resolve().parents[1] / "src" / "loom"
 EXPERIMENTS = CORE / "experiments"
 SERVICE = CORE / "service"
-WEB_PACKAGES = ("fastapi", "starlette", "uvicorn", "websockets", "httpx")
+WEB_PACKAGES = ("fastapi", "starlette", "uvicorn", "websockets", "httpx", "httpx2")
 WEB_MODULES = {SERVICE / "app.py", SERVICE / "__main__.py"}
 RANDOM_NAMES = {"random", "default_rng", "SeedSequence", "Generator", "PCG64"}
 

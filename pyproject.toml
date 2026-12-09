@@ -47,7 +47,7 @@ dev = [
     "pytest>=8",
     "ruff>=0.9",
     # Test client of the service (fastapi.testclient).
-    "httpx>=0.27",
+    "httpx2>=1.0",
 ]
 # Interactive examples only; never a runtime dependency of Loom.
 examples = [
