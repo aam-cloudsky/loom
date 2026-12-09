@@ -221,9 +221,7 @@ class LaneDynamics:
                     next_velocity=next_velocity,
                 )
 
-            states.append(
-                (next_position, next_velocity)
-            )
+            states.append((next_position, next_velocity))
 
         return states, intrusions
 
@@ -266,8 +264,10 @@ class LaneDynamics:
                 break
             if obstacle is leader:
                 continue
-            if -(particle.radius + obstacle.radius) < gap < (
-                floor - INTRUSION_TOLERANCE
+            if (
+                -(particle.radius + obstacle.radius)
+                < gap
+                < (floor - INTRUSION_TOLERANCE)
             ):
                 found.append(
                     Intrusion(particle=particle, leader=obstacle, gap=gap, floor=floor)
@@ -406,8 +406,7 @@ class LaneDynamics:
             references[:] = [references[i] for i in order]
             positions = [positions[i] for i in order]
         within = [
-            cls._is_within_lane(particle=particle, lane=lane)
-            for particle in references
+            cls._is_within_lane(particle=particle, lane=lane) for particle in references
         ]
 
         ranked = sorted(
@@ -424,9 +423,7 @@ class LaneDynamics:
             leader: ReferenceParticle | Aircraft | None = None
             nearest_gap = float("inf")
             ahead = index + 1
-            while ahead < count and (
-                positions[ahead] <= position or not within[ahead]
-            ):
+            while ahead < count and (positions[ahead] <= position or not within[ahead]):
                 ahead += 1
             if ahead < count:
                 leader = references[ahead]
@@ -512,14 +509,9 @@ class LaneDynamics:
         if not 0.0 <= longitudinal_position <= lane.length:
             return False
 
-        lateral_displacement = (
-            displacement
-            - lane.direction * longitudinal_position
-        )
+        lateral_displacement = displacement - lane.direction * longitudinal_position
 
-        lateral_distance = float(
-            np.linalg.norm(lateral_displacement)
-        )
+        lateral_distance = float(np.linalg.norm(lateral_displacement))
 
         return lateral_distance <= lane.width / 2.0
 
@@ -553,17 +545,14 @@ class LaneDynamics:
             if cls._longitudinal_position(
                 particle=particle,
                 lane=lane,
-            ) >= lane.length
+            )
+            >= lane.length
         ]
 
         for particle in completed:
-            particle.position = Position(
-                lane.destiny.copy()
-            )
+            particle.position = Position(lane.destiny.copy())
 
-            particle.velocity = Velocity(
-                lane.direction * lane.min_speed
-            )
+            particle.velocity = Velocity(lane.direction * lane.min_speed)
 
             formation.in_transit.remove(particle)
             formation.at_destination.append(particle)
@@ -580,20 +569,14 @@ class LaneDynamics:
         b_max = particle.b_max
         v_max = particle.v_max
 
-        acceleration_speed = np.sqrt(
-            lane.min_speed**2
-            + 2.0 * a_max * position
-        )
+        acceleration_speed = np.sqrt(lane.min_speed**2 + 2.0 * a_max * position)
 
         remaining_distance = max(
             0.0,
             lane.length - position,
         )
 
-        braking_speed = np.sqrt(
-            lane.min_speed**2
-            + 2.0 * b_max * remaining_distance
-        )
+        braking_speed = np.sqrt(lane.min_speed**2 + 2.0 * b_max * remaining_distance)
 
         return float(
             min(
@@ -646,15 +629,9 @@ class LaneDynamics:
                 leader_radius=leader.radius,
             )
 
-            interaction = (
-                desired_gap / gap
-            ) ** 2
+            interaction = (desired_gap / gap) ** 2
 
-        acceleration = a_max * (
-            1.0
-            - (speed / reference_speed) ** 4
-            - interaction
-        )
+        acceleration = a_max * (1.0 - (speed / reference_speed) ** 4 - interaction)
 
         return float(
             np.clip(
@@ -694,14 +671,10 @@ class LaneDynamics:
 
         closing_distance = max(
             0.0,
-            speed * closing_speed
-            / (2.0 * np.sqrt(a_max * b_max)),
+            speed * closing_speed / (2.0 * np.sqrt(a_max * b_max)),
         )
 
-        return float(
-            separation
-            + closing_distance
-        )
+        return float(separation + closing_distance)
 
     @staticmethod
     def _integrate(
@@ -714,10 +687,7 @@ class LaneDynamics:
     ) -> tuple[Position, Velocity]:
         """Integrate the longitudinal reference-particle state."""
 
-        next_speed = (
-            speed
-            + acceleration * dt
-        )
+        next_speed = speed + acceleration * dt
 
         next_speed = float(
             np.clip(
@@ -727,19 +697,11 @@ class LaneDynamics:
             )
         )
 
-        next_position = (
-            position
-            + next_speed * dt
-        )
+        next_position = position + next_speed * dt
 
-        position_vector = Position(
-            lane.origin
-            + lane.direction * next_position
-        )
+        position_vector = Position(lane.origin + lane.direction * next_position)
 
-        velocity_vector = Velocity(
-            lane.direction * next_speed
-        )
+        velocity_vector = Velocity(lane.direction * next_speed)
 
         return (
             position_vector,

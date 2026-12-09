@@ -53,32 +53,22 @@ class Lane:
             )
 
         if not self.operating_speed >= self.min_speed:
-            raise ValueError(
-                "operating_speed must be at least min_speed"
-            )
+            raise ValueError("operating_speed must be at least min_speed")
 
         if self.length == 0.0:
-            raise ValueError(
-                "Lane origin and destiny must be different"
-            )
+            raise ValueError("Lane origin and destiny must be different")
 
     @cached_property
     def length(self) -> float:
         """Return the longitudinal length of the lane."""
 
-        return float(
-            np.linalg.norm(
-                self.destiny - self.origin
-            )
-        )
+        return float(np.linalg.norm(self.destiny - self.origin))
 
     @cached_property
     def direction(self) -> np.ndarray:
         """Return the unit vector pointing from origin to destiny."""
 
-        return (
-            self.destiny - self.origin
-        ) / self.length
+        return (self.destiny - self.origin) / self.length
 
     def progress(self, position: np.ndarray) -> float:
         """Longitudinal coordinate of a point along the axis, from the origin."""

@@ -142,6 +142,11 @@ class NetworkScene:
         self._released.add(package.id)
         self._enqueue(_Shipment(package))
 
+    def idle_on(self, leg: Leg) -> int:
+        """Aircraft parked at the origin of ``leg``, ready for a flight on it."""
+
+        return len(self._idle[leg])
+
     def waiting_on(self, leg: Leg) -> int:
         """Packages waiting for a flight on ``leg`` (requested or not)."""
 
@@ -221,9 +226,7 @@ class NetworkScene:
             self._returns[return_leg].request(mission.aircraft, self.simulation.time)
             self._record("requested", return_leg, aircraft_id=aircraft_id)
 
-    def _accept_losses(
-        self, lost: tuple[tuple[Aircraft, Mission | None], ...]
-    ) -> None:
+    def _accept_losses(self, lost: tuple[tuple[Aircraft, Mission | None], ...]) -> None:
         """Aircraft removed by a collision (COL-LOSS): their packages are lost
         and their home ports keep one aircraft less."""
 

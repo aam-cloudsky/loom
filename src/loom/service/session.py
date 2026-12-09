@@ -197,7 +197,31 @@ class Session:
                 "lost": sorted(self.network.lost_aircraft),
             },
             "collisions": len(self.simulation.collisions),
+            "droneports": self.droneports(),
         }
+
+    def droneports(self) -> dict[str, dict[str, int]]:
+        """For each droneport: the aircraft parked with no package assigned (``ready``), the
+        aircraft based there and not lost (``fleet``), and the packages
+        waiting for a flight from it (``waiting``)."""
+
+        lost = self.network.lost_aircraft
+        ports = {
+            name: {"ready": 0, "fleet": 0, "waiting": 0}
+            for name in self.description.droneports
+        }
+        for spec in self.description.corridors:
+            for leg, count in (
+                ((spec.a, spec.b), spec.fleet[0]),
+                ((spec.b, spec.a), spec.fleet[1]),
+            ):
+                port = ports[leg[0]]
+                port["ready"] += self.network.idle_on(leg)
+                port["waiting"] += self.network.waiting_on(leg)
+                port["fleet"] += sum(
+                    aircraft_id(leg, index) not in lost for index in range(1, count + 1)
+                )
+        return ports
 
 
 def collect_frames(

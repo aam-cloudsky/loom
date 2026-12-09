@@ -198,9 +198,7 @@ class TrafficRecorder:
             self.entered.setdefault(key, boundary)
             progress = mission.corridor.progress(mission.aircraft.position)
             self.entry_progress.setdefault(key, (sim.time, progress))
-            self.distance_to_arrival.setdefault(
-                key, mission.corridor.length - progress
-            )
+            self.distance_to_arrival.setdefault(key, mission.corridor.length - progress)
             observed[aircraft_id] = (mission, key)
         self._previous = observed
         self.samples += 1

@@ -14,12 +14,7 @@ class Neighborhood:
 
         # cKDTree cannot be built from an empty point set.
         self._tree = (
-            cKDTree(
-                np.asarray([
-                    aircraft.position
-                    for aircraft in aircrafts
-                ])
-            )
+            cKDTree(np.asarray([aircraft.position for aircraft in aircrafts]))
             if aircrafts
             else None
         )
@@ -39,11 +34,7 @@ class Neighborhood:
         if self._tree is None:
             return []
 
-        query_radius = (
-            distance
-            + aircraft.radius
-            + self._max_radius
-        )
+        query_radius = distance + aircraft.radius + self._max_radius
 
         indices = self._tree.query_ball_point(
             aircraft.position,
@@ -65,10 +56,7 @@ class Neighborhood:
         """Return the surface-to-surface distance between two aircraft."""
 
         return float(
-            np.linalg.norm(
-                aircraft.position
-                - neighbor.position
-            )
+            np.linalg.norm(aircraft.position - neighbor.position)
             - aircraft.radius
             - neighbor.radius
         )

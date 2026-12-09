@@ -103,18 +103,17 @@ class CompliantPilot(Pilot):
 
         safety_distance = self._safety_distance(aircraft)
         field = self._potential_field(
-            safety_distance, aircraft, reference, neighborhood)
-
-        return Acceleration(
-            aircraft.a_max * field
+            safety_distance, aircraft, reference, neighborhood
         )
+
+        return Acceleration(aircraft.a_max * field)
 
     def _safety_distance(self, aircraft: Aircraft) -> float:
         speed = aircraft.v_max
         braking = aircraft.b_max
         t_react = aircraft.t_react
 
-        return speed * t_react + (speed ** 2) / (2 * braking)
+        return speed * t_react + (speed**2) / (2 * braking)
 
     def _potential_field(
         self,
@@ -151,19 +150,14 @@ class CompliantPilot(Pilot):
         """Critically damped PD field with tracking length L (normalized)."""
 
         tracking_length = (
-            aircraft.radius
-            if self.tracking_length is None
-            else self.tracking_length
+            aircraft.radius if self.tracking_length is None else self.tracking_length
         )
         tracking_speed = 0.5 * np.sqrt(aircraft.a_max * tracking_length)
 
         position_error = aircraft.position - reference.position
         velocity_error = aircraft.velocity - reference.velocity
 
-        return (
-            -position_error / tracking_length
-            - velocity_error / tracking_speed
-        )
+        return -position_error / tracking_length - velocity_error / tracking_speed
 
     def _repulsive_field(
         self,
@@ -175,8 +169,7 @@ class CompliantPilot(Pilot):
 
         resultant_repulsion: np.ndarray = np.zeros_like(aircraft.position)
         for neighbor in neighbors:
-            resultant_repulsion += self._repulsion(
-                safety_distance, aircraft, neighbor)
+            resultant_repulsion += self._repulsion(safety_distance, aircraft, neighbor)
 
         return resultant_repulsion
 
@@ -200,25 +193,24 @@ class CompliantPilot(Pilot):
 
         relative_velocity = neighbor.velocity - aircraft.velocity
 
-        speed_scale = (
-            np.linalg.norm(neighbor.velocity)
-            + np.linalg.norm(aircraft.velocity)
+        speed_scale = np.linalg.norm(neighbor.velocity) + np.linalg.norm(
+            aircraft.velocity
         )
 
         mod_relative_velocity = np.linalg.norm(relative_velocity)
 
-        normalized_relative_speed = (
-            mod_relative_velocity / (speed_scale + EPSILON)
+        normalized_relative_speed = mod_relative_velocity / (speed_scale + EPSILON)
+
+        projection = np.dot(
+            radial_direction,
+            relative_velocity,
         )
 
-        projection = np.dot(radial_direction, relative_velocity,)
-
-        norm = (mod_radial_direction * mod_relative_velocity + EPSILON)
+        norm = mod_radial_direction * mod_relative_velocity + EPSILON
 
         cosen_theta = projection / norm
 
-        relative_closing_speed = (
-            normalized_relative_speed * max(0.0, cosen_theta))
+        relative_closing_speed = normalized_relative_speed * max(0.0, cosen_theta)
 
         # Kernel 2^(1 - c/d_safe) - 1: equal to 1 at contact, as the earlier
         # 2^(-c/d_safe) kernel scaled to 1 there, and 0 at the cut-off, so the

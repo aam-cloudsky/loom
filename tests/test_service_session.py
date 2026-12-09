@@ -156,3 +156,27 @@ def test_frames_are_ordered_and_carry_the_protocol_fields() -> None:
         for entity in frame["entities"]:
             assert set(entity) == {"id", "x", "y", "z", "state"}
             assert entity["state"] in ("loaded", "returning")
+
+
+def test_the_state_counts_each_droneport() -> None:
+    """Before the run every aircraft is parked at its base. During the run the
+    aircraft of a droneport are parked, assigned to a package or flying, and the packages waiting at the
+    droneports add up to the packages waiting in the network."""
+
+    session = Session(parse_description(crossing(fleet=2, interval=1.0)))
+    ports = session.state()["droneports"]
+    assert set(ports) == {"A", "B", "C", "D"}
+    assert all(p == {"ready": 2, "fleet": 2, "waiting": 0} for p in ports.values())
+
+    away_seen = False
+    for _ in range(DECISIONS_PER_SECOND * 30):
+        session.step()
+        state = session.state()
+        ports = state["droneports"]
+        assert all(0 <= p["ready"] <= p["fleet"] == 2 for p in ports.values())
+        parked = sum(p["ready"] for p in ports.values())
+        # An aircraft with a package, waiting to be admitted, is neither.
+        assert parked + state["aircraft"]["active"] <= 8
+        assert sum(p["waiting"] for p in ports.values()) == state["packages"]["waiting"]
+        away_seen = away_seen or parked < 8
+    assert away_seen
