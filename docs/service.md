@@ -103,14 +103,17 @@ sessions is reached; 422 for an invalid description or rate, with
   "packages": {"released": 20, "waiting": 3, "in_flight": 5, "delivered": 12, "lost": 0},
   "aircraft": {"active": 5, "lost": []},
   "collisions": 0,
-  "droneports": {"A": {"ready": 1, "fleet": 2, "waiting": 3}}
+  "droneports": {"A": {"ready": 1, "fleet": 2, "waiting": 3,
+                        "legs": {"B": {"ready": 1, "waiting": 3}}}}
 }
 ```
 
 For each droneport: `ready` is the aircraft parked there with no package
 assigned, `fleet` the aircraft based there and not lost, `waiting` the packages
 waiting for a flight from it. An aircraft that holds a package and waits to be
-admitted is not ready and not yet active.
+admitted is not ready and not yet active. `legs` gives `ready` and `waiting`
+for each corridor that leaves the droneport, by the name of the droneport at
+its other end; they add up to the counts of the droneport.
 
 `mode` is `idle`, `running`, `paused` or `closed`. At every decision boundary,
 `released = waiting + in_flight + delivered + lost`. A collision removes both

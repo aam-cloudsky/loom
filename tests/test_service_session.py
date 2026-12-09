@@ -167,7 +167,18 @@ def test_the_state_counts_each_droneport() -> None:
     session = Session(parse_description(crossing(fleet=2, interval=1.0)))
     ports = session.state()["droneports"]
     assert set(ports) == {"A", "B", "C", "D"}
-    assert all(p == {"ready": 2, "fleet": 2, "waiting": 0} for p in ports.values())
+    assert ports["A"] == {
+        "ready": 2,
+        "fleet": 2,
+        "waiting": 0,
+        "legs": {"B": {"ready": 2, "waiting": 0}},
+    }
+    assert {name: list(p["legs"]) for name, p in ports.items()} == {
+        "A": ["B"],
+        "B": ["A"],
+        "C": ["D"],
+        "D": ["C"],
+    }
 
     away_seen = False
     for _ in range(DECISIONS_PER_SECOND * 30):
@@ -175,6 +186,10 @@ def test_the_state_counts_each_droneport() -> None:
         state = session.state()
         ports = state["droneports"]
         assert all(0 <= p["ready"] <= p["fleet"] == 2 for p in ports.values())
+        for p in ports.values():
+            # The corridors of a droneport add up to the droneport.
+            assert sum(leg["ready"] for leg in p["legs"].values()) == p["ready"]
+            assert sum(leg["waiting"] for leg in p["legs"].values()) == p["waiting"]
         parked = sum(p["ready"] for p in ports.values())
         # An aircraft with a package, waiting to be admitted, is neither.
         assert parked + state["aircraft"]["active"] <= 8

@@ -200,14 +200,16 @@ class Session:
             "droneports": self.droneports(),
         }
 
-    def droneports(self) -> dict[str, dict[str, int]]:
+    def droneports(self) -> dict[str, dict[str, Any]]:
         """For each droneport: the aircraft parked with no package assigned
         (``ready``), the aircraft based there and not lost (``fleet``), and the
-        packages waiting for a flight from it (``waiting``)."""
+        packages waiting for a flight from it (``waiting``). ``legs`` gives
+        ``ready`` and ``waiting`` for each corridor that leaves it, by the name
+        of the droneport at the other end."""
 
         lost = self.network.lost_aircraft
-        ports = {
-            name: {"ready": 0, "fleet": 0, "waiting": 0}
+        ports: dict[str, dict[str, Any]] = {
+            name: {"ready": 0, "fleet": 0, "waiting": 0, "legs": {}}
             for name in self.description.droneports
         }
         for spec in self.description.corridors:
@@ -216,8 +218,11 @@ class Session:
                 ((spec.b, spec.a), spec.fleet[1]),
             ):
                 port = ports[leg[0]]
-                port["ready"] += self.network.idle_on(leg)
-                port["waiting"] += self.network.waiting_on(leg)
+                ready = self.network.idle_on(leg)
+                waiting = self.network.waiting_on(leg)
+                port["ready"] += ready
+                port["waiting"] += waiting
+                port["legs"][leg[1]] = {"ready": ready, "waiting": waiting}
                 port["fleet"] += sum(
                     aircraft_id(leg, index) not in lost for index in range(1, count + 1)
                 )
