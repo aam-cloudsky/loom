@@ -197,7 +197,12 @@ def create_app(limit: int = MAX_SESSIONS) -> FastAPI:
                     period = message.get("period", DEFAULT_PERIOD)
                     if isinstance(period, bool) or not isinstance(period, int | float):
                         raise ValueError("period must be a number")
-                    await asyncio.to_thread(run.subscribe, subscriber, float(period))
+                    with_state = message.get("state", False)
+                    if not isinstance(with_state, bool):
+                        raise ValueError("state must be true or false")
+                    await asyncio.to_thread(
+                        run.subscribe, subscriber, float(period), with_state
+                    )
                 except (ValueError, AttributeError) as error:
                     offer({"type": "error", "message": str(error)})
 

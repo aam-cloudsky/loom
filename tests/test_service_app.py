@@ -287,3 +287,38 @@ def test_an_unknown_session_refuses_the_stream(client: TestClient) -> None:
     ):
         pass
     assert closed.value.code == 4404
+
+
+def test_a_stream_with_state_needs_no_other_reading(client: TestClient) -> None:
+    """With ``state`` in the subscription each frame carries the state of the
+    session: the mode after each command, the rate and the counts."""
+
+    session = open_session(client, crossing(fleet=1, interval=10.0))
+    with client.websocket_connect(f"/sessions/{session}/stream") as stream:
+        stream.receive_json()  # hello
+        stream.send_json({"type": "subscribe", "period": 0.5, "state": True})
+        first = stream.receive_json()
+        assert first["state"]["mode"] == "idle" and first["state"]["time"] == 0.0
+        assert first["state"] == client.get(f"/sessions/{session}").json()
+
+        client.post(f"/sessions/{session}/start", json={"rate": 4.0})
+        running = [stream.receive_json() for _ in range(4)]
+        for frame in running[1:]:
+            assert frame["state"]["mode"] == "running"
+            assert frame["state"]["rate_asked"] == 4.0
+            assert frame["state"]["time"] == frame["time"]
+            assert set(frame["state"]["droneports"]) == {"A", "B", "C", "D"}
+
+        client.post(f"/sessions/{session}/pause")
+        for _ in range(50):
+            frame = stream.receive_json()
+            if frame["state"]["mode"] == "paused":
+                break
+        assert frame["state"]["mode"] == "paused"
+
+        client.post(f"/sessions/{session}/reset")
+        frame = stream.receive_json()
+        assert frame["state"]["mode"] == "idle" and frame["time"] == 0.0
+
+        stream.send_json({"type": "subscribe", "state": "yes"})
+        assert stream.receive_json()["type"] == "error"

@@ -160,8 +160,9 @@ def test_frames_are_ordered_and_carry_the_protocol_fields() -> None:
 
 def test_the_state_counts_each_droneport() -> None:
     """Before the run every aircraft is parked at its base. During the run the
-    aircraft of a droneport are parked, assigned to a package or flying, and the packages waiting at the
-    droneports add up to the packages waiting in the network."""
+    aircraft of a droneport are parked, assigned to a package or flying, and the
+    packages waiting at the droneports add up to the packages waiting in the
+    network."""
 
     session = Session(parse_description(crossing(fleet=2, interval=1.0)))
     ports = session.state()["droneports"]

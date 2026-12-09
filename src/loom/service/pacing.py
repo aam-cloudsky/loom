@@ -48,6 +48,7 @@ class Subscriber:
     def __init__(self, deliver: Callable[[dict[str, Any]], None]) -> None:
         self.deliver = deliver
         self.period: float | None = None
+        self.with_state = False
         self.due = 0.0
         self.seq = 0
 
@@ -93,6 +94,7 @@ class PacedRun:
                 raise ModeError(f"cannot pause a session that is {self.mode}")
             self._halt()
             self.mode = PAUSED
+            self._announce()
 
     def reset(self) -> None:
         with self._lock:
@@ -104,9 +106,7 @@ class PacedRun:
             self.mode = IDLE
             self.rate_asked = 0.0
             self.rate_reached = 0.0
-            for subscriber in self._subscribers:
-                if subscriber.period is not None:
-                    self._send(subscriber)
+            self._announce()
 
     def close(self) -> None:
         with self._lock:
@@ -140,11 +140,15 @@ class PacedRun:
                 s for s in self._subscribers if s is not subscriber
             )
 
-    def subscribe(self, subscriber: Subscriber, period: float) -> None:
+    def subscribe(
+        self, subscriber: Subscriber, period: float, with_state: bool = False
+    ) -> None:
         """Start (or change) the frames of a stream; the first is sent at once.
 
         While the run is running the worker sends it, at its next decision
-        boundary: only the worker reads the session then.
+        boundary: only the worker reads the session then. With ``with_state``
+        each frame carries the state of the session, so that a client that
+        follows a run needs no other reading.
         """
 
         if not period > 0.0:
@@ -152,6 +156,7 @@ class PacedRun:
         with self._lock:
             subscriber.due = -1.0
             subscriber.period = float(period)
+            subscriber.with_state = with_state
             if self.mode != RUNNING:
                 self._send(subscriber)
 
@@ -161,9 +166,20 @@ class PacedRun:
 
     def _send(self, subscriber: Subscriber) -> None:
         assert subscriber.period is not None
-        subscriber.deliver(self.session.frame(subscriber.seq))
+        frame = self.session.frame(subscriber.seq)
+        if subscriber.with_state:
+            frame["state"] = self.state()
+        subscriber.deliver(frame)
         subscriber.seq += 1
         subscriber.due = self.session.time + subscriber.period
+
+    def _announce(self) -> None:
+        """After a command, with the worker stopped: one frame to every stream,
+        so that a client learns the new mode from the stream itself."""
+
+        for subscriber in self._subscribers:
+            if subscriber.period is not None:
+                self._send(subscriber)
 
     def _publish(self) -> None:
         now = self.session.time
@@ -206,7 +222,6 @@ class PacedRun:
                 wall_start = now
                 sim_start = self.session.time
             self.session.step()
-            self._publish()
             self._published = self.session.state()
             simulated = self.session.time
             now = time.monotonic()
@@ -216,3 +231,4 @@ class PacedRun:
             elapsed = now - samples[0][0]
             if elapsed > 0.0:
                 self.rate_reached = (simulated - samples[0][1]) / elapsed
+            self._publish()

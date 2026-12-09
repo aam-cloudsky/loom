@@ -201,9 +201,9 @@ class Session:
         }
 
     def droneports(self) -> dict[str, dict[str, int]]:
-        """For each droneport: the aircraft parked with no package assigned (``ready``), the
-        aircraft based there and not lost (``fleet``), and the packages
-        waiting for a flight from it (``waiting``)."""
+        """For each droneport: the aircraft parked with no package assigned
+        (``ready``), the aircraft based there and not lost (``fleet``), and the
+        packages waiting for a flight from it (``waiting``)."""
 
         lost = self.network.lost_aircraft
         ports = {

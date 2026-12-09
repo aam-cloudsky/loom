@@ -163,8 +163,13 @@ time advances by the period:
 | `x`, `y`, `z` | The position in meters, rounded to the millimeter. |
 | `state` | `loaded` when the aircraft carries a package, `returning` when it flies back empty to its base. |
 
+With `"state": true` in the subscription, each frame also carries `state`,
+the state of the session as `GET /sessions/{id}` gives it. A client that
+follows a run then needs no other reading: the mode, the rate reached and the
+counts arrive with the positions.
+
 Other messages: `{"type": "unsubscribe", "channels": ["aircraft"]}` stops the
-frames; after a reset a frame at time zero is sent; `{"type": "closed"}` ends
+frames; after a pause one frame is sent, and after a reset a frame at time zero; `{"type": "closed"}` ends
 the stream when the session is closed; `{"type": "error", "message": "..."}`
 answers a message the service does not understand.
 
