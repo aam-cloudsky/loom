@@ -1,0 +1,201 @@
+"""The paced clock: a worker that advances a session by itself.
+
+After ``start`` with rate k, the worker advances the session one decision
+interval at a time, at k simulated seconds for each real second, or as fast as
+the machine allows when that is slower. It never runs faster than asked to
+recover lost time. ``pause`` takes effect at the next decision boundary.
+
+Frames go to subscribers through a callback each one provides. The worker
+never waits for a subscriber: a slow client loses frames, and the sequence
+number of its stream shows how many.
+"""
+
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from typing import Any
+
+from loom.service.description import NetworkDescription
+from loom.service.session import RELEASE_TOLERANCE, Session
+
+IDLE = "idle"
+RUNNING = "running"
+PAUSED = "paused"
+CLOSED = "closed"
+
+RATE_WINDOW = 3.0
+"""Real seconds over which the rate reached is measured."""
+MAX_LAG = 0.5
+"""Real seconds of delay after which the worker stops trying to catch up."""
+IDLE_SLEEP = 0.002
+"""Real seconds the worker sleeps when it is ahead of the clock."""
+
+
+class ModeError(RuntimeError):
+    """A command that the present mode of the session does not allow."""
+
+
+class Subscriber:
+    """One stream: a period in simulated seconds and where to hand its frames."""
+
+    def __init__(self, deliver: Callable[[dict[str, Any]], None]) -> None:
+        self.deliver = deliver
+        self.period: float | None = None
+        self.due = 0.0
+        self.seq = 0
+
+
+class PacedRun:
+    """A session, its mode and the worker of its paced clock."""
+
+    def __init__(self, identifier: str, description: NetworkDescription) -> None:
+        self.identifier = identifier
+        self.description = description
+        self.session = Session(description)
+        self.mode = IDLE
+        self.rate_asked = 0.0
+        self.rate_reached = 0.0
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._subscribers: list[Subscriber] = []
+
+    # Commands -------------------------------------------------------------
+
+    def start(self, rate: float) -> None:
+        if not rate > 0.0:
+            raise ValueError(f"rate must be > 0, got {rate!r}")
+        with self._lock:
+            if self.mode not in (IDLE, PAUSED):
+                raise ModeError(f"cannot start a session that is {self.mode}")
+            self.mode = RUNNING
+            self.rate_asked = float(rate)
+            self.rate_reached = 0.0
+            self._stop.clear()
+            self._thread = threading.Thread(
+                target=self._run, name=f"loom-{self.identifier}", daemon=True
+            )
+            self._thread.start()
+
+    def pause(self) -> None:
+        with self._lock:
+            if self.mode != RUNNING:
+                raise ModeError(f"cannot pause a session that is {self.mode}")
+        self._halt()
+        with self._lock:
+            self.mode = PAUSED
+
+    def reset(self) -> None:
+        with self._lock:
+            if self.mode == CLOSED:
+                raise ModeError("cannot reset a session that is closed")
+        self._halt()
+        with self._lock:
+            self.session = Session(self.description)
+            self.mode = IDLE
+            self.rate_asked = 0.0
+            self.rate_reached = 0.0
+            for subscriber in self._subscribers:
+                if subscriber.period is not None:
+                    self._send(subscriber)
+
+    def close(self) -> None:
+        self._halt()
+        with self._lock:
+            self.mode = CLOSED
+            subscribers, self._subscribers = self._subscribers, []
+        for subscriber in subscribers:
+            subscriber.deliver({"type": "closed"})
+
+    def _halt(self) -> None:
+        """Stop the worker at the next decision boundary and wait for it."""
+
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join()
+        self._thread = None
+
+    # Stream ---------------------------------------------------------------
+
+    def attach(self, subscriber: Subscriber) -> None:
+        with self._lock:
+            if self.mode == CLOSED:
+                raise ModeError("the session is closed")
+            self._subscribers.append(subscriber)
+
+    def detach(self, subscriber: Subscriber) -> None:
+        with self._lock:
+            if subscriber in self._subscribers:
+                self._subscribers.remove(subscriber)
+
+    def subscribe(self, subscriber: Subscriber, period: float) -> None:
+        """Start (or change) the frames of a stream; the first is sent at once."""
+
+        if not period > 0.0:
+            raise ValueError(f"period must be > 0, got {period!r}")
+        with self._lock:
+            subscriber.period = float(period)
+            self._send(subscriber)
+
+    def unsubscribe(self, subscriber: Subscriber) -> None:
+        with self._lock:
+            subscriber.period = None
+
+    def _send(self, subscriber: Subscriber) -> None:
+        assert subscriber.period is not None
+        subscriber.deliver(self.session.frame(subscriber.seq))
+        subscriber.seq += 1
+        subscriber.due = self.session.time + subscriber.period
+
+    def _publish(self) -> None:
+        now = self.session.time
+        for subscriber in self._subscribers:
+            if subscriber.period is None:
+                continue
+            if now + RELEASE_TOLERANCE >= subscriber.due:
+                self._send(subscriber)
+
+    # State ----------------------------------------------------------------
+
+    def state(self) -> dict[str, Any]:
+        with self._lock:
+            state = self.session.state()
+            state.update(
+                session=self.identifier,
+                mode=self.mode,
+                rate_asked=self.rate_asked,
+                rate_reached=round(self.rate_reached, 3),
+                subscribers=len(self._subscribers),
+            )
+            return state
+
+    # Worker ---------------------------------------------------------------
+
+    def _run(self) -> None:
+        rate = self.rate_asked
+        wall_start = time.monotonic()
+        sim_start = self.session.time
+        samples: deque[tuple[float, float]] = deque([(wall_start, sim_start)])
+        while not self._stop.is_set():
+            now = time.monotonic()
+            target = sim_start + (now - wall_start) * rate
+            if self.session.time >= target:
+                time.sleep(IDLE_SLEEP)
+                continue
+            if target - self.session.time > MAX_LAG * rate:
+                # The machine is slower than the rate asked: do not owe time.
+                wall_start = now
+                sim_start = self.session.time
+            with self._lock:
+                self.session.step()
+                self._publish()
+                simulated = self.session.time
+            now = time.monotonic()
+            samples.append((now, simulated))
+            while len(samples) > 2 and now - samples[0][0] > RATE_WINDOW:
+                samples.popleft()
+            elapsed = now - samples[0][0]
+            if elapsed > 0.0:
+                self.rate_reached = (simulated - samples[0][1]) / elapsed

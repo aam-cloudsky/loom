@@ -22,6 +22,13 @@ experiments = [
 tensorboard = [
     "tensorboardX>=2.6",
 ]
+# The service (loom.service): Loom as a process of its own, commanded over
+# HTTP, with frames over a WebSocket. Never a dependency of the core.
+service = [
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+    "websockets>=13",
+]
 
 [project.urls]
 Repository = "https://github.com/aam-cloudsky/Loom"
@@ -39,6 +46,8 @@ dev = [
     "types-PyYAML>=6.0",
     "pytest>=8",
     "ruff>=0.9",
+    # Test client of the service (fastapi.testclient).
+    "httpx>=0.27",
 ]
 # Interactive examples only; never a runtime dependency of Loom.
 examples = [

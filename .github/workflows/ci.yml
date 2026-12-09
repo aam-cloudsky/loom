@@ -33,7 +33,7 @@ jobs:
 
       - name: Install
         id: install
-        run: uv sync --locked --group dev --extra experiments --python ${{ matrix.python }}
+        run: uv sync --locked --group dev --extra experiments --extra service --python ${{ matrix.python }}
 
       # Each check runs even when an earlier one failed, so that one run
       # reports every problem; none runs if the installation failed.
@@ -67,7 +67,7 @@ jobs:
           enable-cache: true
 
       - name: Install
-        run: uv sync --locked --group dev --extra experiments --python 3.14
+        run: uv sync --locked --group dev --extra experiments --extra service --python 3.14
 
       # Fail here, not by a skip, when the runner has no recorded masters.
       - name: Platform tag has recorded masters
