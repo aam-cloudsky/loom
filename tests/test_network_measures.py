@@ -1,4 +1,4 @@
-"""D4b, S6: blocking, interlock and the measures of P10 (D-25)."""
+"""D4b, S6: blocking, interlock and the measures of P10 (D-23)."""
 
 import pytest
 
