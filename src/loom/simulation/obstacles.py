@@ -42,6 +42,25 @@ def formation_members(lane: Lane, missions: Missions) -> set[AircraftId]:
     }
 
 
+def all_formation_members(
+    lanes: Sequence[Lane], owners: dict[int, AircraftId]
+) -> dict[int, set[AircraftId]]:
+    """``formation_members`` of every lane at once, keyed by ``id(lane)``.
+
+    ``owners`` maps ``id(mission.reference)`` to the aircraft id. One pass over
+    the formations: the same sets as calling ``formation_members`` per lane.
+    """
+
+    return {
+        id(lane): {
+            owners[id(reference)]
+            for reference in (*lane.formation.in_transit, *lane.formation.at_destination)
+            if id(reference) in owners
+        }
+        for lane in lanes
+    }
+
+
 def lane_obstacles(
     lane: Lane,
     active: Sequence[Aircraft],

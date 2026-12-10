@@ -37,7 +37,7 @@ from loom.nodes.reference_motion.lane_dynamics import (
     Intrusion,
 )
 from loom.simulation.invariants import check_invariants
-from loom.simulation.obstacles import ObstacleIndex, formation_members
+from loom.simulation.obstacles import ObstacleIndex, all_formation_members
 from loom.simulation.scenario import complete_arrived, lose
 
 RATIO_TOLERANCE = 1e-9
@@ -210,11 +210,11 @@ class Simulation:
         dt = Time(self.config.physics_dt)
         lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
         # Membership changes only at decision boundaries: compute it once.
-        members = {id(lane): formation_members(lane, self.missions) for lane in lanes}
         owners = {
             id(mission.reference): aircraft_id
             for aircraft_id, mission in self.missions.items()
         }
+        members = all_formation_members(lanes, owners)
 
         for _ in range(self.config.substeps):
             active = self.registry.active()

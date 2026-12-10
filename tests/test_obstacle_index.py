@@ -41,3 +41,25 @@ def test_negative_a_wrong_margin_would_be_caught() -> None:
     side = np.cross(lane.direction, [0.0, 0.0, 1.0])
     plane.position = Position(lane.origin + lane.direction * 50.0 + side * (lane.width / 2 + plane.radius - 1e-9))
     assert ObstacleIndex([plane]).obstacles(lane, set()) == [plane] == lane_obstacles(lane, [plane], set())
+
+
+def test_all_formation_members_matches_formation_members() -> None:
+    from loom.simulation.obstacles import all_formation_members, formation_members
+    from loom.simulation.scenario import start_mission
+    from loom import Simulation, SimulationConfig
+
+    corridors = []
+    for k in range(3):
+        a = np.array([0.0, 100.0 * k, 50.0])
+        corridors += two_way_corridors(Position(a), Position(a + [3000.0, 0, 0]), width=10.0, min_speed=5.0, capacity_reserved=0.0)
+    sim = Simulation(corridors, SimulationConfig())
+    n = 0
+    for corridor in corridors:
+        for j in range(5):
+            start_mission(sim.registry, sim.missions, aircraft(f"a{n}"), corridor, progress=100.0 * j)
+            n += 1
+    lanes = [lane for corridor in corridors for lane in corridor.lanes]
+    owners = {id(m.reference): i for i, m in sim.missions.items()}
+    every = all_formation_members(lanes, owners)
+    for lane in lanes:
+        assert every[id(lane)] == formation_members(lane, sim.missions)
