@@ -50,7 +50,7 @@ class SimulationConfig:
     """Explicit time-stepping configuration (FR-T1)."""
 
     decision_dt: float = 1.0 / 15.0
-    physics_dt: float = 1.0 / 240.0
+    physics_dt: float = 1.0 / 60.0
     check_invariants: bool = False
     reference_update: str = SEMI_IMPLICIT_EULER
     detect_overlaps: bool = False

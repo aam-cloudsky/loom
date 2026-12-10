@@ -436,3 +436,13 @@ Source: the revision of the DASC 2027 study. Every conflict recorded in its runs
 - **Against (−).** The flight ends up to 2r = 4.16 m before L; latency and arrival times move earlier by about 2r / v. A loss of separation can still occur between aircraft approaching one port from two corridors (the circle is smaller than the separation minimum), and departures still start at the port.
 - **Consequences.** `Corridor.has_arrived(position, radius)`; `Simulation._land`; `tests/test_simulation.py` and `tests/test_lane_measures.py` read arrival through the landing criterion; `examples/x1/run.py` stops sampling at landing and reports the landing time. The six golden masters are unchanged (bit-identical).
 - **Rejected.** A pad zone with a radius of its own (the author: the corridor is flown to the end; the circle is the size of the aircraft); completion at the boundary only (the cause of the recorded conflicts).
+
+## 10. Scale and pace (2026-12-10)
+
+Source: item SP of the atlas. The author set the goal of 1,000 aircraft flying at once, at real time, on his machine, with the physics at 60 Hz (2026-12-10). The bench is `benchmarks/pace.py`; the convergence study is `benchmarks/convergence.py`.
+
+### D-26. Physics at 60 Hz by default
+- **Decision** (by the author, 2026-12-10). `SimulationConfig.physics_dt` defaults to 1/60 s: 4 physics steps per decision interval of 1/15 s. The example configurations and the golden masters keep the 1/240 s they write, and the test helper `tests/helpers.simulation` keeps 1/240 s, the step its expected values were derived at.
+- **For (+).** Four times fewer physics steps. Against 240 Hz on the six golden scenarios, the largest position difference of an aircraft at a decision boundary is 0.076 m at 60 Hz and 0.043 m at 120 Hz, the largest speed difference 0.29 m/s (x3, the obstacle scenario); intrusion and overlap counts are equal (`benchmarks/convergence.py`, cloud machine, 2026-12-10). Wall time falls by 2.0 to 2.3 times on these scenarios, where the decisions do not change with the rate.
+- **Against (−).** Trajectories differ from the 240 Hz runs in the centimetres; a run at the default rate is not bit-identical to an example run.
+- **Rejected.** 120 Hz (half the gain, for an error already well below the 9.3 m separation minimum at 60 Hz).
