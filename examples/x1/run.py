@@ -45,10 +45,15 @@ def simulate(
     lane = loom.lane_of(mission)
     rows: list[np.ndarray] = []
     times: list[float] = []
-    state = {"reference_arrival": None, "completion": None}
+    state = {"reference_arrival": None, "completion": None, "landed": None}
 
     def observe(s: loom.Simulation) -> None:
+        # A landed aircraft is absorbed by its droneport (D-23): no sample after it.
         if plane.id not in s.missions:
+            return
+        if not s.registry.is_active(plane):
+            if state["landed"] is None:
+                state["landed"] = s.time
             return
         times.append(s.time)
         rows.append(
@@ -88,9 +93,12 @@ def simulate(
         vr=data[:, 12:15],
     )
     corridor = mission.corridor
+    # Arrival: the first sample where the aircraft has landed (D-23): s >= L, or within
+    # one aircraft size of the destination point.
     progress = (series.p - corridor.origin) @ corridor.direction
-    crossed = np.nonzero(progress >= corridor.length)[0]
-    arrival_time = float(series.t[crossed[0]]) if len(crossed) else None
+    near = np.linalg.norm(series.p - np.asarray(corridor.destination), axis=1) <= 2.0 * plane.radius
+    crossed = np.nonzero((progress >= corridor.length) | near)[0]
+    arrival_time = float(series.t[crossed[0]]) if len(crossed) else state["landed"]
 
     result = metrics.evaluate(
         series,

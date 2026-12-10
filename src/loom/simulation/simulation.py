@@ -54,6 +54,10 @@ class SimulationConfig:
     check_invariants: bool = False
     reference_update: str = SEMI_IMPLICIT_EULER
     detect_overlaps: bool = False
+    landing: bool = True
+    """Absorb an aircraft at the physics step it lands (D-23): when it has flown
+    the whole corridor (s >= L) or its centre is within one aircraft size (2r)
+    of the destination point. False keeps completion at the decision boundary only."""
 
     def __post_init__(self) -> None:
         if self.reference_update not in REFERENCE_UPDATES:
@@ -154,6 +158,7 @@ class Simulation:
     _intruding: set[tuple[str, str]] = field(default_factory=set, repr=False)
     _touching: set[tuple[str, str]] = field(default_factory=set, repr=False)
     _doomed: set[str] = field(default_factory=set, repr=False)
+    _landed: set[str] = field(default_factory=set, repr=False)
 
     def __post_init__(self) -> None:
         lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
@@ -214,6 +219,8 @@ class Simulation:
         for _ in range(self.config.substeps):
             active = self.registry.active()
             aircraft_motion.advance(active, dt)
+            if self.config.landing and self._land(active):
+                active = self.registry.active()
 
             if self.config.detect_overlaps:
                 self._record_overlaps(active, (self.physics_steps + 1) * dt)
@@ -296,6 +303,26 @@ class Simulation:
             self._doomed.update(pair)
         self._touching = touching
 
+    def _land(self, active: list[Aircraft]) -> bool:
+        """Absorb into its droneport every aircraft that has landed in this physics step (D-23).
+
+        A landed aircraft leaves the active set at once: it is no longer moved, seen as an
+        obstacle, or tested for contact and separation. Its mission is completed at the next
+        decision boundary by ``complete_arrived``. An aircraft already marked by a contact
+        is not absorbed: the contact came first.
+        """
+
+        landed = False
+        for aircraft in active:
+            mission = self.missions.get(aircraft.id)
+            if mission is None or aircraft.id in self._doomed:
+                continue
+            if mission.corridor.has_arrived(aircraft.position, 2.0 * aircraft.radius):
+                self.registry.active_ids.discard(aircraft.id)
+                self._landed.add(aircraft.id)
+                landed = True
+        return landed
+
     def remove_lost(self) -> list[tuple[Aircraft, Mission | None]]:
         """Take out of the flight every aircraft marked by a contact (COL-LOSS).
 
@@ -367,7 +394,8 @@ def decision_interval(
     if on_losses is not None and lost:
         on_losses(tuple(lost))
 
-    completed = complete_arrived(simulation.registry, simulation.missions)
+    completed = complete_arrived(simulation.registry, simulation.missions, simulation._landed)
+    simulation._landed = set()
 
     if on_arrivals is not None and completed:
         on_arrivals(tuple(completed))
