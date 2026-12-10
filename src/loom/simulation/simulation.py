@@ -37,7 +37,7 @@ from loom.nodes.reference_motion.lane_dynamics import (
     Intrusion,
 )
 from loom.simulation.invariants import check_invariants
-from loom.simulation.obstacles import formation_members, lane_obstacles
+from loom.simulation.obstacles import ObstacleIndex, formation_members
 from loom.simulation.scenario import complete_arrived, lose
 
 RATIO_TOLERANCE = 1e-9
@@ -229,8 +229,9 @@ class Simulation:
             # Sequential coupling: references see aircraft at t + h, and the
             # obstacles of each lane are derived from that state (FR-S5).
             intrusions = []
+            index = ObstacleIndex(active)
             for lane in lanes:
-                obstacles = lane_obstacles(lane, active, members[id(lane)])
+                obstacles = index.obstacles(lane, members[id(lane)])
                 intrusions += reference_motion.advance(
                     lane, obstacles, dt, self.config.reference_update
                 )

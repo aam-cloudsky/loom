@@ -116,7 +116,8 @@ def instrument(sink: dict[str, float]) -> None:
     m.piloting = type("P", (), {"decide": staticmethod(timed("decide", sink, m.piloting.decide))})
     m.aircraft_motion = type("A", (), {"advance": staticmethod(timed("dynamics", sink, m.aircraft_motion.advance))})
     m.reference_motion = type("R", (), {"advance": staticmethod(timed("references", sink, m.reference_motion.advance))})
-    m.lane_obstacles = timed("obstacles", sink, m.lane_obstacles)
+    m.ObstacleIndex.__init__ = timed("obstacles", sink, m.ObstacleIndex.__init__)
+    m.ObstacleIndex.obstacles = timed("obstacles", sink, m.ObstacleIndex.obstacles)
     m.Simulation._land = timed("landing", sink, m.Simulation._land)
     m.Simulation._detect_contacts = timed("contacts", sink, m.Simulation._detect_contacts)
 
