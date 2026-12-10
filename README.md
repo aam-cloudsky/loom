@@ -75,7 +75,7 @@ The physics phase also runs in Rust, with the same equations
 (`rust/loom_kernel`, decision D-27). Build the extension once:
 
 ```bash
-uv run --with maturin maturin develop --release --manifest-path rust/loom_kernel/Cargo.toml
+uv pip install ./rust/loom_kernel
 ```
 
 Then choose it per simulation: `SimulationConfig(engine="rust")`. The Python

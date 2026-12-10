@@ -49,8 +49,7 @@ def step(
     if loom_kernel is None:
         raise RuntimeError(
             "engine='rust' needs the extension loom_kernel: "
-            "uv run --with maturin maturin develop --release "
-            "--manifest-path rust/loom_kernel/Cargo.toml"
+            "uv pip install ./rust/loom_kernel"
         )
     if on_physics_step is None:
         _interval(simulation, simulation.config.substeps)
