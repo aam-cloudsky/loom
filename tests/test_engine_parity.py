@@ -6,6 +6,7 @@ lists (times and ids), and positions within 1 mm and speeds within 1 mm/s.
 """
 
 import dataclasses
+import os
 import sys
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from loom import decision_interval
 from loom.simulation import kernel
 from loom.simulation import simulation as simulation_module
 
+if os.environ.get("LOOM_REQUIRE_KERNEL") and not kernel.available():
+    raise RuntimeError("LOOM_REQUIRE_KERNEL is set but loom_kernel does not import")
 pytestmark = pytest.mark.skipif(
     not kernel.available(), reason="loom_kernel is not built"
 )
@@ -64,7 +67,7 @@ def test_golden_scenarios_match(scenario: str) -> None:
 
 def bench_run(engine: str, n: int, seconds: float, length: float = 5000.0):
     sys.path.insert(0, str(ROOT / "benchmarks"))
-    import pace
+    import pace  # type: ignore[import-not-found]
 
     simulation = pace.build(n, "grid", length, 0.5, 60.0, 4)
     simulation.config = dataclasses.replace(simulation.config, engine=engine)

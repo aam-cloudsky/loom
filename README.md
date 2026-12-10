@@ -78,6 +78,17 @@ The physics phase also runs in Rust, with the same equations
 uv pip install ./rust/loom_kernel
 ```
 
+Check that it loads, then run the parity tests with the extension required
+(they fail, instead of skipping, if it does not import):
+
+```bash
+uv run python -c "import loom_kernel"
+```
+
+```bash
+LOOM_REQUIRE_KERNEL=1 uv run pytest -q tests/test_engine_parity.py
+```
+
 Then choose it per simulation: `SimulationConfig(engine="rust")`. The Python
 engine stays the default and the reference; `tests/test_engine_parity.py`
 compares the two. The pace bench measures both:

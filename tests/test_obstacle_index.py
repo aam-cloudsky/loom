@@ -3,7 +3,7 @@
 import numpy as np
 
 from helpers import aircraft
-from loom import Position, two_way_corridors
+from loom import Corridor, Position, two_way_corridors
 from loom.simulation.obstacles import ObstacleIndex, lane_obstacles
 
 
@@ -72,7 +72,7 @@ def test_all_formation_members_matches_formation_members() -> None:
     from loom.simulation.obstacles import all_formation_members, formation_members
     from loom.simulation.scenario import start_mission
 
-    corridors = []
+    corridors: list[Corridor] = []
     for k in range(3):
         a = np.array([0.0, 100.0 * k, 50.0])
         corridors += two_way_corridors(

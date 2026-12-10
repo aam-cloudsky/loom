@@ -271,7 +271,9 @@ class Simulation:
                 else owners.get(id(leader), "?")
             )
             current[(owner, leader_id)] = intrusion
-        for pair in current.keys() - self._intruding:
+        # Onsets of one physics step in id order, as collisions: the record does not
+        # depend on set iteration order (PYTHONHASHSEED).
+        for pair in sorted(current.keys() - self._intruding):
             intrusion = current[pair]
             self.floor_intrusions.append(
                 FloorIntrusion(

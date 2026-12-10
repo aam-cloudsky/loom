@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from loom.simulation.simulation import Simulation
 
 try:
-    import loom_kernel  # type: ignore[import-not-found]
+    import loom_kernel  # type: ignore[import-not-found, import-untyped, unused-ignore]
 except ImportError:  # pragma: no cover - depends on the build
     loom_kernel = None
 

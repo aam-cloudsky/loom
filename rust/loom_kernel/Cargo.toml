@@ -11,7 +11,9 @@ name = "loom_kernel"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["python"]
+# The Python binding is built by maturin (pyproject.toml enables it); plain
+# `cargo test` builds the core alone, without linking against Python.
+default = []
 python = ["dep:pyo3", "dep:numpy"]
 
 [dependencies]
@@ -20,5 +22,8 @@ numpy = { version = "0.25", optional = true }
 
 [profile.release]
 opt-level = 3
-lto = "thin"
 codegen-units = 1
+# No stripping: dyld on macOS 27 rejects a stripped dylib whose LINKEDIT string
+# pool is left 4-byte aligned by llvm-strip ("mis-aligned LINKEDIT string pool").
+strip = false
+debug = false

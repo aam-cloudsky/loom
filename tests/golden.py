@@ -12,6 +12,7 @@ drive the loop themselves. Files are plain ``.npz`` arrays (no pickle) in
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import importlib.util
 import platform
@@ -222,11 +223,43 @@ SCENARIOS: dict[str, Callable[[], None]] = {
 }
 
 
-def record(name: str) -> Arrays:
-    """Run one scenario under the sampler and return its arrays."""
+@contextmanager
+def historical_landing() -> Iterator[None]:
+    """Run every simulation created in the block with ``landing=False``.
+
+    The six golden masters were recorded before D-25 (landing at the droneport
+    in the physics step), when an arriving aircraft stayed active until the
+    decision boundary. They are kept as the historical regression contract
+    and run in that mode; the landing rule itself is covered by
+    ``tests/test_landing.py`` (docs/decisions.md, D-25).
+    """
+
+    original = Simulation.__post_init__
+
+    def post_init(self: Simulation) -> None:
+        original(self)
+        self.config = dataclasses.replace(self.config, landing=False)
+
+    Simulation.__post_init__ = post_init  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        Simulation.__post_init__ = original  # type: ignore[method-assign]
+
+
+def record(name: str, historical: bool = True) -> Arrays:
+    """Run one scenario under the sampler and return its arrays.
+
+    ``historical`` (default) runs it with ``landing=False``, the mode the
+    golden masters were recorded in (see ``historical_landing``).
+    """
 
     with sampling() as recorder:
-        SCENARIOS[name]()
+        if historical:
+            with historical_landing():
+                SCENARIOS[name]()
+        else:
+            SCENARIOS[name]()
     return recorder.arrays()
 
 
