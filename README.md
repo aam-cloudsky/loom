@@ -19,7 +19,7 @@ Loom provides **mechanisms**: aircraft registry, corridors and lanes, missions, 
 - **Reference particle:** a virtual point that moves along a lane following a car-following model (IDM). It is *where the aircraft should be*: it keeps the separation and the speed profile of the lane.
 - **Pilot:** computes the aircraft's acceleration to follow its reference and to avoid neighbors. The aircraft can lag, overshoot or deviate from its reference; that gap is part of what Loom measures.
 
-A **mission** links one aircraft, one corridor and one reference. Aircraft without a mission (non-compliant aircraft) fly under the same physics; while one occupies a lane, the lane's references treat it as an obstacle. Every decision period (1/15 s by default) the pilots compute commands; the physics then advances in smaller steps (1/240 s) with those commands held.
+A **mission** links one aircraft, one corridor and one reference. Aircraft without a mission (non-compliant aircraft) fly under the same physics; while one occupies a lane, the lane's references treat it as an obstacle. Every decision period (1/15 s by default) the pilots compute commands; the physics then advances in smaller steps (1/60 s by default; the example configurations write 1/240 s) with those commands held.
 
 
 ## First run
@@ -67,6 +67,24 @@ uv run pytest && uv run mypy && uv run ruff check src tests examples
 
 The same checks run on every push and pull request, on Linux, with the golden masters on macOS (`.github/workflows/ci.yml`; see `docs/testing.md`).
 
+
+
+## Many aircraft: the Rust engine
+
+The physics phase also runs in Rust, with the same equations
+(`rust/loom_kernel`, decision D-27). Build the extension once:
+
+```bash
+uv run --with maturin maturin develop --release --manifest-path rust/loom_kernel/Cargo.toml
+```
+
+Then choose it per simulation: `SimulationConfig(engine="rust")`. The Python
+engine stays the default and the reference; `tests/test_engine_parity.py`
+compares the two. The pace bench measures both:
+
+```bash
+uv run python benchmarks/pace.py --engine rust --n 1000 --seconds 60 --header
+```
 
 ## What exists, what is known not to work, what is planned
 

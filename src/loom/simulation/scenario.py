@@ -219,7 +219,8 @@ def complete_arrived(
     arrived = [
         mission
         for aircraft_id, mission in sorted(missions.items())
-        if aircraft_id in landed or mission.corridor.has_arrived(mission.aircraft.position)
+        if aircraft_id in landed
+        or mission.corridor.has_arrived(mission.aircraft.position)
     ]
 
     for mission in arrived:

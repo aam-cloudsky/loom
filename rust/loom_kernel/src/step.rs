@@ -1,0 +1,264 @@
+//! The physics phase of one decision interval (`Simulation.step` without observers).
+//!
+//! Each physics step, in the order of the Python engine:
+//! 1. advance every active aircraft from one snapshot (held commands);
+//! 2. land the aircraft that reached their droneport (D-25);
+//! 3. detect contacts among the active aircraft (uniform grid, COL-LOSS);
+//! 4. for each lane, derive its obstacles and advance its references (IDM);
+//!    then move references that reached the lane end to the destination.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::dynamics::{integrate_motion, shape_acceleration, Limits};
+use crate::lane::{next_states, order, Bodies, Intrusion, Lane, RefParams};
+use crate::vec3::V3;
+
+/// The corridor an aircraft flies, for the landing test (`Corridor.has_arrived`).
+#[derive(Clone, Copy, Debug)]
+pub struct Arrival {
+    pub origin: V3,
+    pub direction: V3,
+    pub length: f64,
+    pub destination: V3,
+}
+
+pub struct Aircraft {
+    pub pos: Vec<V3>,
+    pub vel: Vec<V3>,
+    pub acc: Vec<V3>,
+    pub cmd: Vec<V3>,
+    pub radius: Vec<f64>,
+    pub limits: Vec<Limits>,
+    pub active: Vec<bool>,
+    pub doomed: Vec<bool>,
+    pub arrival: Vec<Option<Arrival>>,
+}
+
+pub struct References {
+    pub pos: Vec<V3>,
+    pub vel: Vec<V3>,
+    pub par: Vec<RefParams>,
+    /// In-transit references of each lane, in formation order (indices into the arrays).
+    pub lanes: Vec<Vec<usize>>,
+    /// References that reached their lane end in this interval, with their lane.
+    pub arrived: Vec<(usize, usize)>,
+    /// Lanes whose in-transit order was sorted again (rare; `_leaders`).
+    pub reordered: HashSet<usize>,
+}
+
+/// Events of one physics step (index `step` within the interval).
+#[derive(Default)]
+pub struct Events {
+    pub landed: Vec<(usize, usize)>,
+    pub onsets: Vec<(usize, usize, usize, f64)>,
+    pub intrusions: Vec<(usize, Intrusion)>,
+}
+
+/// Run `substeps` physics steps. `members[l]` are the aircraft of lane l's formation;
+/// `touching` is the set of pairs in contact at the start, updated in place.
+#[allow(clippy::too_many_arguments)]
+pub fn advance_interval(
+    substeps: usize,
+    dt: f64,
+    ballistic: bool,
+    landing: bool,
+    lanes: &[Lane],
+    members: &[HashSet<usize>],
+    ac: &mut Aircraft,
+    refs: &mut References,
+    touching: &mut HashSet<(usize, usize)>,
+) -> Result<Events, String> {
+    let mut events = Events::default();
+    let n = ac.pos.len();
+    for step in 0..substeps {
+        let active: Vec<usize> = (0..n).filter(|&i| ac.active[i]).collect();
+
+        // 1. Aircraft motion from one snapshot.
+        let mut updates = Vec::with_capacity(active.len());
+        for &i in &active {
+            let a = shape_acceleration(ac.vel[i], ac.acc[i], ac.cmd[i], ac.limits[i], dt)
+                .map_err(|e| e.to_string())?;
+            let (p, v) = integrate_motion(ac.pos[i], ac.vel[i], a, dt);
+            updates.push((i, p, v, a));
+        }
+        for (i, p, v, a) in updates {
+            ac.pos[i] = p;
+            ac.vel[i] = v;
+            ac.acc[i] = a;
+        }
+
+        // 2. Landing (D-25).
+        let mut active = active;
+        if landing {
+            for &i in &active {
+                if ac.doomed[i] {
+                    continue;
+                }
+                if let Some(c) = ac.arrival[i] {
+                    let p = ac.pos[i];
+                    let r = 2.0 * ac.radius[i];
+                    let d = p - c.destination;
+                    if (p - c.origin).dot(c.direction) >= c.length || (r > 0.0 && d.dot(d) <= r * r)
+                    {
+                        ac.active[i] = false;
+                        events.landed.push((step, i));
+                    }
+                }
+            }
+            active.retain(|&i| ac.active[i]);
+        }
+
+        // 3. Contacts.
+        let now = contacts(&active, &ac.pos, &ac.radius);
+        for (&(i, j), &clearance) in &now {
+            if !touching.contains(&(i, j)) {
+                events.onsets.push((step, i, j, clearance));
+                ac.doomed[i] = true;
+                ac.doomed[j] = true;
+            }
+        }
+        *touching = now.keys().copied().collect();
+
+        // 4. References of each lane (sequential coupling: they see aircraft at t + h).
+        let ac_radius: Vec<f64> = ac.radius.clone();
+        let mut new_states: Vec<(usize, V3, V3)> = Vec::new();
+        for (l, lane) in lanes.iter().enumerate() {
+            let obstacles: Vec<usize> = active
+                .iter()
+                .copied()
+                .filter(|&i| !members[l].contains(&i) && lane.occupies(ac.pos[i], ac.radius[i]))
+                .collect();
+            let bodies = Bodies {
+                ref_pos: &refs.pos,
+                ref_vel: &refs.vel,
+                ref_par: &refs.par,
+                ac_pos: &ac.pos,
+                ac_vel: &ac.vel,
+                ac_radius: &ac_radius,
+            };
+            if let Some(perm) = order(lane, &refs.lanes[l], &bodies) {
+                let sorted: Vec<usize> = perm.iter().map(|&k| refs.lanes[l][k]).collect();
+                refs.lanes[l] = sorted;
+                refs.reordered.insert(l);
+            }
+            let bodies = Bodies {
+                ref_pos: &refs.pos,
+                ref_vel: &refs.vel,
+                ref_par: &refs.par,
+                ac_pos: &ac.pos,
+                ac_vel: &ac.vel,
+                ac_radius: &ac_radius,
+            };
+            let (states, found) =
+                next_states(lane, &refs.lanes[l], &obstacles, dt, ballistic, &bodies);
+            for (&r, (p, v)) in refs.lanes[l].iter().zip(states) {
+                new_states.push((r, p, v));
+            }
+            events
+                .intrusions
+                .extend(found.into_iter().map(|x| (step, x)));
+        }
+        // Each lane commits its own references before the next lane reads them in Python;
+        // lanes do not share references, so committing after the loop is the same.
+        for (r, p, v) in new_states {
+            refs.pos[r] = p;
+            refs.vel[r] = v;
+        }
+        for (l, lane) in lanes.iter().enumerate() {
+            let (done, keep): (Vec<usize>, Vec<usize>) = refs.lanes[l]
+                .iter()
+                .partition(|&&r| lane.longitudinal(refs.pos[r]) >= lane.length);
+            for r in done {
+                refs.pos[r] = lane.destiny;
+                refs.vel[r] = lane.direction.scale(lane.min_speed);
+                refs.arrived.push((r, l));
+            }
+            refs.lanes[l] = keep;
+        }
+    }
+    Ok(events)
+}
+
+/// Pairs of active aircraft whose bodies touch (clearance below zero), with the clearance.
+fn contacts(active: &[usize], pos: &[V3], radius: &[f64]) -> HashMap<(usize, usize), f64> {
+    let mut out = HashMap::new();
+    if active.len() < 2 {
+        return out;
+    }
+    let reach = 2.0 * active.iter().map(|&i| radius[i]).fold(0.0_f64, f64::max);
+    if reach <= 0.0 {
+        return out;
+    }
+    let cell = |p: V3| {
+        (
+            (p.0 / reach).floor() as i64,
+            (p.1 / reach).floor() as i64,
+            (p.2 / reach).floor() as i64,
+        )
+    };
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    for &i in active {
+        grid.entry(cell(pos[i])).or_default().push(i);
+    }
+    for &i in active {
+        let (cx, cy, cz) = cell(pos[i]);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(list) = grid.get(&(cx + dx, cy + dy, cz + dz)) else {
+                        continue;
+                    };
+                    for &j in list {
+                        if j <= i {
+                            continue;
+                        }
+                        let gap = pos[i] - pos[j];
+                        let reach_ij = radius[i] + radius[j];
+                        let distance_sq = gap.dot(gap);
+                        if distance_sq >= reach_ij * reach_ij {
+                            continue;
+                        }
+                        out.insert((i, j), distance_sq.sqrt() - reach_ij);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_contacts_equal_all_pairs() {
+        let mut seed: u64 = 7;
+        let mut rnd = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 11) as f64) / ((1u64 << 53) as f64)
+        };
+        let pos: Vec<V3> = (0..400)
+            .map(|_| V3(rnd() * 200.0 - 100.0, rnd() * 200.0 - 100.0, rnd() * 10.0))
+            .collect();
+        let radius: Vec<f64> = (0..400)
+            .map(|k| if k % 3 == 0 { 3.0 } else { 2.08 })
+            .collect();
+        let active: Vec<usize> = (0..400).collect();
+        let got = contacts(&active, &pos, &radius);
+        let mut brute = 0;
+        for i in 0..400 {
+            for j in i + 1..400 {
+                let g = pos[i] - pos[j];
+                if g.dot(g) < (radius[i] + radius[j]).powi(2) {
+                    brute += 1;
+                    assert!(got.contains_key(&(i, j)));
+                }
+            }
+        }
+        assert_eq!(got.len(), brute);
+        assert!(brute > 0);
+    }
+}

@@ -42,6 +42,7 @@ from loom.simulation.scenario import complete_arrived, lose
 
 RATIO_TOLERANCE = 1e-9
 SMALL_CONTACT_SET = 16
+ENGINES = ("python", "rust")
 """Up to this many active aircraft, contacts are checked over all pairs."""
 
 
@@ -58,8 +59,15 @@ class SimulationConfig:
     """Absorb an aircraft at the physics step it lands (D-25): when it has flown
     the whole corridor (s >= L) or its centre is within one aircraft size (2r)
     of the destination point. False keeps completion at the decision boundary only."""
+    engine: str = "python"
+    """Engine of the physics phase (D-27): ``python`` (the reference) or ``rust``
+    (the extension ``loom_kernel``, same equations). ``rust`` falls back to the
+    Python engine when ``detect_overlaps`` is set."""
 
     def __post_init__(self) -> None:
+        if self.engine not in ENGINES:
+            raise ValueError(f"engine must be one of {ENGINES}; got {self.engine!r}")
+
         if self.reference_update not in REFERENCE_UPDATES:
             raise ValueError(
                 f"reference_update must be one of {REFERENCE_UPDATES}; "
@@ -207,6 +215,12 @@ class Simulation:
         physics step.
         """
 
+        if self.config.engine == "rust" and not self.config.detect_overlaps:
+            from loom.simulation import kernel
+
+            kernel.step(self, on_physics_step)
+            return
+
         dt = Time(self.config.physics_dt)
         lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
         # Membership changes only at decision boundaries: compute it once.
@@ -305,12 +319,13 @@ class Simulation:
         self._touching = touching
 
     def _land(self, active: list[Aircraft]) -> bool:
-        """Absorb into its droneport every aircraft that has landed in this physics step (D-25).
+        """Absorb every aircraft that landed in this physics step (D-25).
 
-        A landed aircraft leaves the active set at once: it is no longer moved, seen as an
-        obstacle, or tested for contact and separation. Its mission is completed at the next
-        decision boundary by ``complete_arrived``. An aircraft already marked by a contact
-        is not absorbed: the contact came first.
+        A landed aircraft leaves the active set at once: it is no longer moved,
+        seen as an obstacle, or tested for contact and separation. Its mission is
+        completed at the next decision boundary by ``complete_arrived``. An
+        aircraft already marked by a contact is not absorbed: the contact came
+        first.
         """
 
         landed = False
@@ -395,7 +410,9 @@ def decision_interval(
     if on_losses is not None and lost:
         on_losses(tuple(lost))
 
-    completed = complete_arrived(simulation.registry, simulation.missions, simulation._landed)
+    completed = complete_arrived(
+        simulation.registry, simulation.missions, simulation._landed
+    )
     simulation._landed = set()
 
     if on_arrivals is not None and completed:

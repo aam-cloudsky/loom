@@ -78,7 +78,9 @@ class Corridor:
         if self.progress(position) >= self.length:
             return True
         if radius > 0.0:
-            d = np.asarray(position, dtype=float) - np.asarray(self.destination, dtype=float)
+            d = np.asarray(position, dtype=float) - np.asarray(
+                self.destination, dtype=float
+            )
             return float(d @ d) <= radius * radius
         return False
 

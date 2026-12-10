@@ -54,7 +54,10 @@ def all_formation_members(
     return {
         id(lane): {
             owners[id(reference)]
-            for reference in (*lane.formation.in_transit, *lane.formation.at_destination)
+            for reference in (
+                *lane.formation.in_transit,
+                *lane.formation.at_destination,
+            )
             if id(reference) in owners
         }
         for lane in lanes
