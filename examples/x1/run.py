@@ -48,7 +48,7 @@ def simulate(
     state = {"reference_arrival": None, "completion": None, "landed": None}
 
     def observe(s: loom.Simulation) -> None:
-        # A landed aircraft is absorbed by its droneport (D-23): no sample after it.
+        # A landed aircraft is absorbed by its droneport (D-25): no sample after it.
         if plane.id not in s.missions:
             return
         if not s.registry.is_active(plane):
@@ -93,7 +93,7 @@ def simulate(
         vr=data[:, 12:15],
     )
     corridor = mission.corridor
-    # Arrival: the first sample where the aircraft has landed (D-23): s >= L, or within
+    # Arrival: the first sample where the aircraft has landed (D-25): s >= L, or within
     # one aircraft size of the destination point.
     progress = (series.p - corridor.origin) @ corridor.direction
     near = np.linalg.norm(series.p - np.asarray(corridor.destination), axis=1) <= 2.0 * plane.radius

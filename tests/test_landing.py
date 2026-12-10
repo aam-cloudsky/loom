@@ -1,4 +1,4 @@
-"""Landing at a droneport (D-23): an aircraft that has flown the whole corridor (s >= L), or whose
+"""Landing at a droneport (D-25): an aircraft that has flown the whole corridor (s >= L), or whose
 centre comes within one aircraft size (2r) of the destination point, is absorbed in that physics step.
 
 Two lanes of different corridors that end at the same droneport, each with one aircraft arriving at

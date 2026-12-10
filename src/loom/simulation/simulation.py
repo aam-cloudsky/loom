@@ -55,7 +55,7 @@ class SimulationConfig:
     reference_update: str = SEMI_IMPLICIT_EULER
     detect_overlaps: bool = False
     landing: bool = True
-    """Absorb an aircraft at the physics step it lands (D-23): when it has flown
+    """Absorb an aircraft at the physics step it lands (D-25): when it has flown
     the whole corridor (s >= L) or its centre is within one aircraft size (2r)
     of the destination point. False keeps completion at the decision boundary only."""
 
@@ -304,7 +304,7 @@ class Simulation:
         self._touching = touching
 
     def _land(self, active: list[Aircraft]) -> bool:
-        """Absorb into its droneport every aircraft that has landed in this physics step (D-23).
+        """Absorb into its droneport every aircraft that has landed in this physics step (D-25).
 
         A landed aircraft leaves the active set at once: it is no longer moved, seen as an
         obstacle, or tested for contact and separation. Its mission is completed at the next

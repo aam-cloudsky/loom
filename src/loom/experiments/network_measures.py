@@ -1,7 +1,7 @@
 """Measures of a network run, following the counting rules of P10 (D4b).
 
 The rules were decided by the author on 2026-12-07 and their numbers accepted
-on 2026-12-08 (``docs/decisions.md``, D-23):
+on 2026-12-08 (``docs/decisions.md``, D-25):
 
 - Blocking is read from throughput, not counted as events. Arrivals of each
   lane are counted in windows of ``WINDOW_S`` simulated seconds. A window is
@@ -31,13 +31,13 @@ import numpy as np
 from loom.experiments.network import Leg, NetworkEvent, NetworkScene
 
 WINDOW_S = 60.0
-"""Length of a window of throughput, in simulated seconds (D-23)."""
+"""Length of a window of throughput, in simulated seconds (D-25)."""
 
 DROP_RATIO = 0.5
-"""A window is an abrupt drop below this fraction of the paired window (D-23)."""
+"""A window is an abrupt drop below this fraction of the paired window (D-25)."""
 
 DELAY_QUANTILE = 95.0
-"""Percentile of the paired delays above which a flight counts (D-23)."""
+"""Percentile of the paired delays above which a flight counts (D-25)."""
 
 
 @dataclass(frozen=True)
