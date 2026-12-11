@@ -9,3 +9,4 @@ docs
 examples
 experiments
 tools
+rust/loom_kernel/target

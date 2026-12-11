@@ -6,6 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = { file = "LICENSE" }
 dependencies = [
+    # The physics engine (rust/loom_kernel, decision D-33); uv sync builds it.
+    "loom-kernel",
     "numpy>=2.5.3",
     "pyyaml>=6.0",
     "scipy>=1.18.1",
@@ -39,6 +41,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/loom"]
+
+[tool.uv.sources]
+loom-kernel = { path = "rust/loom_kernel" }
 
 [dependency-groups]
 dev = [
