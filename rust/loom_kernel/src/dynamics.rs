@@ -1,11 +1,12 @@
 //! Reduced-order aircraft dynamics and kinematics.
 //!
-//! Port of `loom.nodes.aircraft_motion.dynamics` and `kinematics`: the held
-//! command is limited by the acceleration bound, the velocity envelope (with
-//! one-step look-ahead under bounded jolt) and the jolt bound, then integrated
-//! under constant acceleration. Names follow the Python functions.
+//! The held command is limited by the acceleration bound, the velocity envelope (with
+//! one-step look-ahead under bounded jolt) and the jolt bound, then integrated under
+//! constant acceleration. The derivation of the envelope is in the docstring of
+//! `loom.nodes.aircraft_motion.dynamics`. This code was ported from the Python engine
+//! (item SP, D-31), which was removed in issue #25 (D-33); names follow its functions.
 
-use crate::vec3::V3;
+use crate::vec3::{pow, V3};
 
 const EPSILON: f64 = 1e-10;
 const SPEED_TOLERANCE: f64 = 1e-9;
@@ -63,10 +64,11 @@ pub fn maximum_tangential_acceleration(
     dt: f64,
 ) -> f64 {
     let remaining = (lim.v_max - speed).max(0.0);
-    let effective_jolt = (lim.j_max - perpendicular * perpendicular / speed).max(0.5 * lim.j_max);
-    let look_ahead = effective_jolt * (-dt + (dt * dt + 2.0 * remaining / effective_jolt).sqrt());
+    let effective_jolt = (lim.j_max - pow(perpendicular, 2.0) / speed).max(0.5 * lim.j_max);
+    let look_ahead =
+        effective_jolt * (-dt + (pow(dt, 2.0) + 2.0 * remaining / effective_jolt).sqrt());
     let pd = perpendicular * dt;
-    let next_step = ((lim.v_max * lim.v_max - pd * pd).max(0.0).sqrt() - speed) / dt;
+    let next_step = ((pow(lim.v_max, 2.0) - pow(pd, 2.0)).max(0.0).sqrt() - speed) / dt;
     look_ahead.min(next_step)
 }
 
@@ -94,7 +96,7 @@ fn prioritize_tangential_limit(
         }
         let new_tangential = maximum.max(previous_tangential - budget);
         let change = new_tangential - previous_tangential;
-        let perpendicular_budget = (budget * budget - change * change).max(0.0).sqrt();
+        let perpendicular_budget = (pow(budget, 2.0) - pow(change, 2.0)).max(0.0).sqrt();
         let perpendicular_change =
             limit_magnitude(perpendicular - previous_perpendicular, perpendicular_budget);
         acceleration =
@@ -114,7 +116,7 @@ fn limit_magnitude(vector: V3, maximum: f64) -> V3 {
 /// Constant-acceleration integration: (position, velocity) after dt.
 pub fn integrate_motion(position: V3, velocity: V3, acceleration: V3, dt: f64) -> (V3, V3) {
     let new_velocity = velocity + acceleration.scale(dt);
-    let new_position = position + velocity.scale(dt) + acceleration.scale(0.5).scale(dt * dt);
+    let new_position = position + velocity.scale(dt) + acceleration.scale(0.5).scale(pow(dt, 2.0));
     (new_position, new_velocity)
 }
 

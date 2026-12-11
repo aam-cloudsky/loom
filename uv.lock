@@ -337,6 +337,7 @@ name = "loom"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "loom-kernel" },
     { name = "numpy" },
     { name = "pyyaml" },
     { name = "scipy" },
@@ -373,6 +374,7 @@ examples = [
 requires-dist = [
     { name = "fastapi", marker = "extra == 'service'", specifier = ">=0.115" },
     { name = "joblib", marker = "extra == 'experiments'", specifier = ">=1.3" },
+    { name = "loom-kernel", directory = "rust/loom_kernel" },
     { name = "numpy", specifier = ">=2.5.3" },
     { name = "pandas", marker = "extra == 'experiments'", specifier = ">=2.2" },
     { name = "pyarrow", marker = "extra == 'experiments'", specifier = ">=16" },
@@ -393,6 +395,17 @@ dev = [
     { name = "types-pyyaml", specifier = ">=6.0" },
 ]
 examples = [{ name = "pygame-ce", specifier = ">=2.5" }]
+
+[[package]]
+name = "loom-kernel"
+version = "0.1.0"
+source = { directory = "rust/loom_kernel" }
+dependencies = [
+    { name = "numpy" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "numpy" }]
 
 [[package]]
 name = "mypy"

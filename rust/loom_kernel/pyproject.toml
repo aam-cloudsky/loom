@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "loom-kernel"
 version = "0.1.0"
-description = "Physics step of Loom in Rust (item SP)"
+description = "The physics engine of Loom (decisions D-31 and D-33)"
 requires-python = ">=3.12"
 dependencies = ["numpy"]
 
@@ -14,3 +14,12 @@ features = ["python"]
 module-name = "loom_kernel"
 # Never strip the extension (see the release profile in Cargo.toml).
 strip = false
+
+# Rebuild when the Rust sources change (uv caches a path dependency by these keys).
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "src/**/*.rs" },
+]

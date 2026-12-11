@@ -45,3 +45,16 @@ impl std::ops::Div<f64> for V3 {
         V3(self.0 / k, self.1 / k, self.2 / k)
     }
 }
+
+/// `x ** y` as Python computes it for floats: the C library `pow`.
+///
+/// The compiler rewrites `powf(2.0)` as `x * x`, which differs from the C `pow` in the
+/// last bit for rare arguments. The Python engine wrote `x ** 2` (and `** 4`), so the
+/// kernel calls the same function; `black_box` keeps the exponent opaque to the compiler.
+pub fn pow(x: f64, y: f64) -> f64 {
+    extern "C" {
+        fn pow(x: f64, y: f64) -> f64;
+    }
+    // SAFETY: `pow` of the C library is a pure function of two doubles.
+    unsafe { pow(x, std::hint::black_box(y)) }
+}

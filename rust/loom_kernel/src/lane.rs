@@ -1,12 +1,17 @@
 //! Lane dynamics of the reference particles (IDM with floor), and obstacle occupancy.
 //!
-//! Port of `loom.nodes.reference_motion.lane_dynamics.LaneDynamics.advance` and
-//! of `loom.simulation.obstacles.occupies`. Names follow the Python methods.
-//! Range tests are written as negations (`!(a <= x && x <= b)`) as in Python, so that a
-//! NaN falls outside the range there too.
+//! Each step: order the in-transit references by progress, find each one's leader
+//! (decision F6), compute the planned speed, the IDM acceleration and its cap at the floor,
+//! integrate (semi-implicit Euler or ballistic), report floor intrusions (detect only,
+//! decisions F3 and A2) and keep every reference out of the floor of its leader.
+//! `Lane::occupies` is the occupancy of `loom.simulation.obstacles.occupies`.
+//!
+//! This code was ported from the Python engine (item SP, D-31), which was removed in
+//! issue #25 (D-33); names follow its methods. Range tests are written as negations
+//! (`!(a <= x && x <= b)`) so that a NaN falls outside the range.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
-use crate::vec3::V3;
+use crate::vec3::{pow, V3};
 
 pub const INTRUSION_TOLERANCE: f64 = 1e-6;
 
@@ -141,6 +146,12 @@ pub fn order(lane: &Lane, refs: &[usize], b: &Bodies) -> Option<Vec<usize>> {
 }
 
 /// Effective leader of every in-transit reference (decision F6).
+///
+/// The formation keeps its in-transit references ordered by progress (`start_mission`
+/// inserts in order; the floor prevents a reference from passing its leader), so the
+/// leader is the next reference ahead that lies within the lane, or the nearest obstacle
+/// ahead when it is strictly closer. Ties go to the reference. The test
+/// `leaders_match_the_scan_of_every_candidate` checks it against a scan of all candidates.
 fn leaders(
     lane: &Lane,
     refs: &[usize],
@@ -175,10 +186,13 @@ fn leaders(
     out
 }
 
+/// Planned speed at a position along the lane: the least of the acceleration envelope
+/// sqrt(v_min^2 + 2 a x), v_max, the lane operating speed and the braking envelope
+/// sqrt(v_min^2 + 2 b (L - x)).
 fn reference_speed(p: &RefParams, lane: &Lane, position: f64) -> f64 {
-    let acceleration_speed = (lane.min_speed * lane.min_speed + 2.0 * p.a_max * position).sqrt();
+    let acceleration_speed = (pow(lane.min_speed, 2.0) + 2.0 * p.a_max * position).sqrt();
     let remaining = (lane.length - position).max(0.0);
-    let braking_speed = (lane.min_speed * lane.min_speed + 2.0 * p.b_max * remaining).sqrt();
+    let braking_speed = (pow(lane.min_speed, 2.0) + 2.0 * p.b_max * remaining).sqrt();
     // Python: min(acceleration_speed, v_max, operating_speed, braking_speed) with NaN kept first.
     let mut m = acceleration_speed;
     for v in [p.v_max, lane.operating_speed, braking_speed] {
@@ -199,6 +213,11 @@ fn clip(x: f64, lo: f64, hi: f64) -> f64 {
     }
 }
 
+/// IDM acceleration a (1 - (v / v_ref)^4 - (s* / g)^2), clipped to [-b_max, a_max]. The
+/// desired gap is s* = slot(v) + max(0, v dv / (2 sqrt(a b))): the slot holds both bodies,
+/// the reaction and the braking distance, with the speed floored at the lane minimum (so
+/// s* >= slot(v_min), the IDM standstill term). The capacity reserve does not enter the
+/// gap (decision S8).
 fn idm_acceleration(
     p: &RefParams,
     leader: Option<Object>,
@@ -222,9 +241,9 @@ fn idm_acceleration(
             b.radius(l),
         );
         let closing_distance = (speed * closing / (2.0 * (p.a_max * p.b_max).sqrt())).max(0.0);
-        interaction = ((separation + closing_distance) / gap).powf(2.0);
+        interaction = pow((separation + closing_distance) / gap, 2.0);
     }
-    let acceleration = p.a_max * (1.0 - (speed / vref).powf(4.0) - interaction);
+    let acceleration = p.a_max * (1.0 - pow(speed / vref, 4.0) - interaction);
     clip(acceleration, -p.b_max, p.a_max)
 }
 
@@ -240,6 +259,11 @@ fn floor_position(p: &RefParams, lane: &Lane, leader: Object, b: &Bodies) -> f64
         )
 }
 
+/// Cap the speed so that braking at b_max still stops at the floor slot(v_min) behind
+/// the leader. The next speed is capped by v_stop = v_l + v_b, where v_b is the largest
+/// speed from which braking at b in steps of h stops before the floor: semi-implicit Euler
+/// gives v_b^2 / 2b + 3 h v_b / 2 = room, the ballistic step v_b^2 / 2b + h v_b = room -
+/// v h / 2. Never brakes harder than b_max.
 #[allow(clippy::too_many_arguments)]
 fn limit_to_stop_at_floor(
     p: &RefParams,
@@ -262,6 +286,34 @@ fn limit_to_stop_at_floor(
         leader_speed + bm * (-dt + (dt * dt + 2.0 * usable / bm).sqrt())
     };
     acceleration.min((stop_speed - speed) / dt).max(-p.b_max)
+}
+
+/// Semi-implicit Euler update of a reference along its lane: v' = clip(v + a h, 0, v_max),
+/// x' = x + v' h. Returns (x', v').
+pub fn integrate(position: f64, speed: f64, acceleration: f64, dt: f64, v_max: f64) -> (f64, f64) {
+    let next_speed = clip(speed + acceleration * dt, 0.0, v_max);
+    (position + next_speed * dt, next_speed)
+}
+
+/// Ballistic update with the stopping rule (MovSim; Treiber and Kanagaraj 2015):
+/// advance = v h + a h^2 / 2 if a h >= -v, else -v^2 / (2 a);
+/// v' = clip(v + a h, 0, v_max). Returns (x + advance, v').
+pub fn integrate_ballistic(
+    position: f64,
+    speed: f64,
+    acceleration: f64,
+    dt: f64,
+    v_max: f64,
+) -> (f64, f64) {
+    let advance = if acceleration * dt >= -speed {
+        speed * dt + 0.5 * acceleration * dt * dt
+    } else {
+        -0.5 * speed * speed / acceleration
+    };
+    (
+        position + advance,
+        clip(speed + acceleration * dt, 0.0, v_max),
+    )
 }
 
 /// Next state of every in-transit reference of a lane, and the floor intrusions of the step.
@@ -304,24 +356,13 @@ pub fn next_states(
             acceleration =
                 limit_to_stop_at_floor(p, lane, l, position, speed, acceleration, dt, ballistic, b);
         }
-        let (mut next_position, mut next_velocity) = if !ballistic {
-            let next_speed = clip(speed + acceleration * dt, 0.0, p.v_max);
-            (
-                lane.point(position + next_speed * dt),
-                lane.direction.scale(next_speed),
-            )
+        let (reached, next_speed) = if !ballistic {
+            integrate(position, speed, acceleration, dt, p.v_max)
         } else {
-            let advance = if acceleration * dt >= -speed {
-                speed * dt + 0.5 * acceleration * dt * dt
-            } else {
-                -0.5 * speed * speed / acceleration
-            };
-            let next_speed = clip(speed + acceleration * dt, 0.0, p.v_max);
-            (
-                lane.point(position + advance),
-                lane.direction.scale(next_speed),
-            )
+            integrate_ballistic(position, speed, acceleration, dt, p.v_max)
         };
+        let mut next_position = lane.point(reached);
+        let mut next_velocity = lane.direction.scale(next_speed);
 
         if !ranked.is_empty() {
             let reached = lane.longitudinal(next_position);
@@ -367,7 +408,9 @@ pub fn next_states(
                     floor: leader_position - floor_at,
                 });
             }
-            // `_respect_floor`
+            // The floor as a backstop (S11, S14): an update that would end inside the floor
+            // stops at the floor, no faster than the leader; a reference already inside the
+            // floor stays where it is, at rest.
             if reached > floor_at {
                 if position >= floor_at {
                     next_position = lane.point(position);
@@ -454,5 +497,123 @@ mod tests {
         assert!(l.occupies(V3(10.0, 25.0 + 2.0, 0.0), 2.08));
         assert!(!l.occupies(V3(10.0, 25.0 + 2.1, 0.0), 2.08));
         assert!(!l.occupies(V3(-0.1, 0.0, 0.0), 2.08));
+    }
+    #[test]
+    fn lane_operating_speed_caps_the_reference_speed() {
+        let capped = lane();
+        assert_eq!(reference_speed(&P, &capped, 1000.0), 15.0);
+        let uncapped = Lane {
+            operating_speed: 1e9,
+            ..lane()
+        };
+        assert_eq!(reference_speed(&P, &uncapped, 1000.0), 20.0);
+    }
+
+    #[test]
+    fn ballistic_update_stops_without_negative_speed() {
+        let (x, v) = integrate_ballistic(100.0, 0.01, -5.0, 0.1, 20.0);
+        assert_eq!(v, 0.0);
+        assert!((x - (100.0 + 0.01 * 0.01 / (2.0 * 5.0))).abs() < 1e-12);
+    }
+
+    #[test]
+    fn ballistic_update_matches_constant_acceleration_kinematics() {
+        let (x, v) = integrate_ballistic(0.0, 10.0, 2.0, 0.5, 20.0);
+        assert!((x - (10.0 * 0.5 + 0.5 * 2.0 * 0.25)).abs() < 1e-12);
+        assert!((v - 11.0).abs() < 1e-12);
+    }
+
+    /// The scan of every candidate (`LaneDynamics._find_leader` of the Python engine):
+    /// the nearest object strictly ahead, references first, the first one on ties;
+    /// references must lie within the lane, obstacles occupy it by construction.
+    fn scan(
+        l: &Lane,
+        refs: &[usize],
+        obstacles: &[usize],
+        me: usize,
+        b: &Bodies,
+    ) -> Option<Object> {
+        let position = l.longitudinal(b.ref_pos[me]);
+        let mut leader = None;
+        let mut nearest = f64::INFINITY;
+        let candidates = refs
+            .iter()
+            .map(|&r| Object::Reference(r))
+            .chain(obstacles.iter().map(|&a| Object::Aircraft(a)));
+        for c in candidates {
+            if c == Object::Reference(me) {
+                continue;
+            }
+            let gap = l.longitudinal(b.pos(c)) - position;
+            if gap <= 0.0 || gap >= nearest {
+                continue;
+            }
+            if let Object::Reference(_) = c {
+                if !l.is_within(b.pos(c)) {
+                    continue;
+                }
+            }
+            leader = Some(c);
+            nearest = gap;
+        }
+        leader
+    }
+
+    #[test]
+    fn leaders_match_the_scan_of_every_candidate() {
+        let l = lane();
+        let mut seed: u64 = 3;
+        let mut rnd = move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 11) as f64) / ((1u64 << 53) as f64)
+        };
+        for _case in 0..200 {
+            let n = (rnd() * 12.0) as usize;
+            let mut xs: Vec<f64> = (0..n).map(|_| rnd() * 2100.0 - 50.0).collect();
+            let repeats = (rnd() * 3.0) as usize;
+            for k in 0..repeats.min(n) {
+                xs.push(xs[k]); // some equal positions
+            }
+            // Some references off the lane laterally, to exercise membership.
+            let rp: Vec<V3> = xs
+                .iter()
+                .map(|&x| V3(x, if rnd() < 1.0 / 3.0 { 40.0 } else { 0.0 }, 0.0))
+                .collect();
+            let rv = vec![V3(10.0, 0.0, 0.0); rp.len()];
+            let mut ob: Vec<V3> = (0..(rnd() * 4.0) as usize)
+                .map(|_| V3(rnd() * 2000.0, 0.0, 0.0))
+                .collect();
+            if !xs.is_empty() && rnd() < 0.5 {
+                ob.push(V3(xs[0], 0.0, 0.0)); // an obstacle level with a reference
+            }
+            let ov = vec![V3::ZERO; ob.len()];
+            let or = vec![2.08; ob.len()];
+            let pars = vec![P; rp.len()];
+            let b = Bodies {
+                ref_pos: &rp,
+                ref_vel: &rv,
+                ref_par: &pars,
+                ac_pos: &ob,
+                ac_vel: &ov,
+                ac_radius: &or,
+            };
+            let mut refs: Vec<usize> = (0..rp.len()).collect();
+            if let Some(perm) = order(&l, &refs, &b) {
+                refs = perm;
+            }
+            let obstacles: Vec<usize> = (0..ob.len()).collect();
+            let mut ranked: Vec<(f64, usize)> = obstacles
+                .iter()
+                .enumerate()
+                .map(|(k, &a)| (l.longitudinal(ob[a]), k))
+                .collect();
+            ranked.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap().then(x.1.cmp(&y.1)));
+            let fast = leaders(&l, &refs, &obstacles, &ranked, &b);
+            for (k, &r) in refs.iter().enumerate() {
+                assert_eq!(fast[k], scan(&l, &refs, &obstacles, r, &b));
+            }
+        }
     }
 }

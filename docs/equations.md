@@ -22,7 +22,7 @@
 
 ## 2. Aircraft kinematics
 
-`nodes/aircraft_motion/kinematics.py::integrate_motion`
+`rust/loom_kernel/src/dynamics.rs::integrate_motion` (the kernel, D-33)
 
   v(t + h) = v(t) + a·h
   p(t + h) = p(t) + v(t)·h + ½·a·h²
@@ -31,7 +31,7 @@ a is the acceleration applied during the step, produced by §3.
 
 ## 3. Acceleration shaping (actuator limits)
 
-`nodes/aircraft_motion/dynamics.py::shape_acceleration`. It turns the commanded acceleration a_cmd into the applied acceleration a, in this order:
+`rust/loom_kernel/src/dynamics.rs::shape_acceleration` (the derivation is in the docstring of `nodes/aircraft_motion/dynamics.py`). It turns the commanded acceleration a_cmd into the applied acceleration a, in this order:
 
 1. **Magnitude:** a_target = a_cmd · min(1, a_max / ‖a_cmd‖).
 2. **Speed envelope** (skipped when ‖v‖ = 0). a_target is split into a tangential part a_∥ (along v) and a perpendicular part a_⊥. Only an upper bound applies, a_∥ ← min(a_∥, a_∥,lim), with a_∥,lim the smaller of:
@@ -92,7 +92,7 @@ where r̂_ji = (p_i − p_j)/(‖p_i − p_j‖ + ε) points from j to i (unit u
 
 ## 6. Planned reference speed
 
-`nodes/reference_motion/lane_dynamics.py::_reference_speed`. At progress x along a lane of length L:
+`rust/loom_kernel/src/lane.rs::reference_speed`. At progress x along a lane of length L:
 
   v_ref(x) = min( √(v_min² + 2·a_max·x), v_max, v_op, √(v_min² + 2·b_max·max(0, L − x)) )
 
@@ -100,7 +100,7 @@ v_min is a lane parameter, with v_min > 0 (decision D-16: it divides the IDM rat
 
 ## 7. Separation slot and reference acceleration (IDM)
 
-`models/separation.py::slot`, `lane_dynamics.py::_idm_acceleration`, `_desired_gap` (decisions S6–S8, 2026-10-17). For a reference at x with speed v and an effective leader at x_l with speed v_l:
+`models/separation.py::slot`, `lane.rs::idm_acceleration` (desired gap included) (decisions S6–S8, 2026-10-17). For a reference at x with speed v and an effective leader at x_l with speed v_l:
 
   g = x_l − x                                                     (centre to centre, projected on the lane axis)
   Δv = v − v_l                                                    (positive when closing)
@@ -126,21 +126,21 @@ Selected by `SimulationConfig.reference_update`:
 
 | Scheme | Update | Function |
 |---|---|---|
-| `semi_implicit_euler` (default) | v' = clip(v + a·h, 0, v_max); x' = x + v'·h | `_integrate` |
-| `ballistic` | x' = x + v·h + ½·a·h² if a·h ≥ −v, else x − v²/(2a); v' = clip(v + a·h, 0, v_max) | `_integrate_ballistic` (MovSim stopping rule) |
+| `semi_implicit_euler` (default) | v' = clip(v + a·h, 0, v_max); x' = x + v'·h | `lane.rs::integrate` |
+| `ballistic` | x' = x + v·h + ½·a·h² if a·h ≥ −v, else x − v²/(2a); v' = clip(v + a·h, 0, v_max) | `lane.rs::integrate_ballistic` (MovSim stopping rule) |
 
 The reference position is always put back on the lane axis: p_r = O_lane + x'·d.
 
 ## 9. Leader, obstacles, the floor and infeasibility
 
-- **Effective leader** (`_leaders`, decision F6; the scan `_find_leader` is kept as the test oracle; FR-R3): the nearest object strictly ahead (g > 0) along the axis among the in-transit references of the formation that lie within the lane, and the lane's obstacles. An object level with or behind the reference is never its leader.
+- **Effective leader** (`lane.rs::leaders`, decision F6; the scan of every candidate is the test oracle, `leaders_match_the_scan_of_every_candidate`; FR-R3): the nearest object strictly ahead (g > 0) along the axis among the in-transit references of the formation that lie within the lane, and the lane's obstacles. An object level with or behind the reference is never its leader.
 - **Obstacles** (`simulation/obstacles.py`, FR-S5): active aircraft that occupy the lane and do not belong to its formation. Occupancy: 0 ≤ s ≤ L and lateral distance ≤ width/2 + r.
-- **Stopping at the floor** (`_limit_to_stop_at_floor`, decisions S11 and S14). The IDM gap is a soft target: alone, a reference reaches slot(v_min) behind a stopped leader still at ≈ 4.9 m/s. Before integrating, the acceleration is limited so that the next speed does not exceed the discrete stopping speed
+- **Stopping at the floor** (`lane.rs::limit_to_stop_at_floor`, decisions S11 and S14). The IDM gap is a soft target: alone, a reference reaches slot(v_min) behind a stopped leader still at ≈ 4.9 m/s. Before integrating, the acceleration is limited so that the next speed does not exceed the discrete stopping speed
 
   v_stop = v_l + v_b,   v_b²/(2·b_max) + (3/2)·h·v_b = x_floor − x,   x_floor = x_l − slot(v_min)
 
   (continuous limit √(2·b_max·(x_floor − x)), the same braking envelope as the destination in §6), and never below −b_max. The reference therefore brakes at most at b_max and stops at x_floor: it **brakes and waits**, and accelerates again by itself when the leader leaves.
-- **Floor backstop** (`_respect_floor`): if an update would still end inside the floor (an obstacle appearing inside it, where braking at b_max is not enough), the reference stops at the floor, moving no faster than the leader; a reference already inside the floor **stays where it is, at rest**.
+- **Floor backstop** (in `lane.rs::next_states`): if an update would still end inside the floor (an obstacle appearing inside it, where braking at b_max is not enough), the reference stops at the floor, moving no faster than the leader; a reference already inside the floor **stays where it is, at rest**.
 - **What the floor guarantees, and under which conditions** (decision B2):
   - a reference never moves deeper into the floor of its leader;
   - braking at b_max keeps it out whenever braking at b_max from its current state can stop it before the floor. This is tested from 5 to 20 m/s behind a stopped leader in both update schemes; it is not proven for every leader motion;
@@ -156,7 +156,7 @@ The reference position is always put back on the lane axis: p_r = O_lane + x'·d
   - *Positive examples* (recorded): an obstacle 6 m ahead; an obstacle exactly level (g = 0); an obstacle 4.15 m behind (bodies overlap, r_i + r_k = 4.16 m).
   - *Negative examples* (not recorded): an obstacle 11.38 m ahead (outside the floor); an obstacle 4.17 m behind.
   - The event is **recorded, not raised**: `Simulation.floor_intrusions` holds one `FloorIntrusion(time, aircraft, leader, gap, floor)` per onset and pair (`leader` names the object k). References cannot collide; physical collisions are measured on aircraft (§4, §11). (`InfeasibleSeparation` was removed: with the floor it could no longer be reached.)
-- **Destination** (`_update_destinations`, FR-R6): a reference with x ≥ L is placed at the lane destination with velocity v_min·d and is no longer propagated. Held references are not leaders (`architecture.md` §13, item 1: decided).
+- **Destination** (`step.rs`, the arrival at the lane end, FR-R6): a reference with x ≥ L is placed at the lane destination with velocity v_min·d and is no longer propagated. Held references are not leaders (`architecture.md` §13, item 1: decided).
 
 ## 10. Arrival and mission completion
 

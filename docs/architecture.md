@@ -272,9 +272,9 @@ def decision_interval(simulation, dispatch=None, on_physics_step=None):
 
 | Law | Where | Notes |
 |---|---|---|
-| exact constant-acceleration kinematics | `nodes/aircraft_motion/kinematics.py` | ballistic for aircraft |
-| acceleration shaping (a_max, j_max, v_max envelope) | `nodes/aircraft_motion/dynamics.py` | applied between command and kinematics, like BlueSky's performance limits |
-| IDM, planned speed v_ref(x) = min(v_acc, v_max, v_op, v_brake) | `nodes/reference_motion/lane_dynamics.py` | desired gap s* = slot(v) + closing term; slot(v) = 2r + v_e·t_react + v_e²/2b, v_e = max(v, v_min); stops at the floor slot(v_min) braking at most b_max (`docs/equations.md` §7, §9) |
+| exact constant-acceleration kinematics | `rust/loom_kernel/src/dynamics.rs` (`integrate_motion`) | ballistic for aircraft |
+| acceleration shaping (a_max, j_max, v_max envelope) | `rust/loom_kernel/src/dynamics.rs`; derivation in `nodes/aircraft_motion/dynamics.py` | applied between command and kinematics, like BlueSky's performance limits |
+| IDM, planned speed v_ref(x) = min(v_acc, v_max, v_op, v_brake) | `rust/loom_kernel/src/lane.rs` | desired gap s* = slot(v) + closing term; slot(v) = 2r + v_e·t_react + v_e²/2b, v_e = max(v, v_min); stops at the floor slot(v_min) braking at most b_max (`docs/equations.md` §7, §9) |
 | compliant pilot (APF) | `models/pilot/compliant.py` | **sums** attraction to the reference and repulsion from neighbors |
 
 - **Reference update scheme** (`SimulationConfig.reference_update`, YAML `world.simulation.reference_update`):
@@ -309,13 +309,13 @@ src/loom/
 │   └── separation.py               new (2026-10-17): slot, AircraftProfile, lane capacity (N_max, N_av, v_op, headway)
 ├── config.py                       YAML world configuration: schema, validation, build_simulation, make_aircraft
 ├── nodes/                          operations on the domain (historical name)
-│   ├── aircraft_motion/            advance(active_aircraft, dt); dynamics; kinematics; neighborhood
-│   ├── reference_motion/           advance(lane, obstacles, dt); lane_dynamics (IDM)
+│   ├── aircraft_motion/            advance(active_aircraft, dt) and shape_acceleration, in the kernel (D-33); neighborhood
+│   ├── reference_motion/           advance(lane, obstacles, dt), in the kernel (D-33); lane_dynamics: shared names
 │   └── piloting/                   new: decide(active_aircraft, missions, neighborhood) → writes aircraft.command
 ├── metrics.py                      new (M3): TrafficRecorder, read-only observer (FR-E1, FR-E5); SafetyEvent, RunningStat; close_pairs, minimum_clearance (k-d tree)
 ├── experiments/                    new (2026-11-11): experiment toolset, never imported by the core (seeds, processes, measures, sinks, checkpoint, callbacks, runner, grid)
 └── simulation/                     new
-    ├── simulation.py               Simulation.step(decision_dt): substeps of aircraft then reference motion; Overlap detection (FR-W5)
+    ├── simulation.py               Simulation.step(decision_dt): the physics substeps, run by the kernel (kernel.py, D-33)
     ├── scenario.py                 activate, deactivate, start_mission, complete_mission, complete_arrived
     ├── obstacles.py                new (X3): occupancy and derived obstacles (§5)
     ├── admission.py                new (M3): admission headway, entry check, OriginQueue, admit (FR-S1)

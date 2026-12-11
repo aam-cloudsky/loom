@@ -24,7 +24,7 @@ from loom.experiments.network import (
     Package,
     PackageCounts,
 )
-from loom.simulation.admission import entry_clear, lane_has_capacity
+from loom.simulation.admission import EntryScope, entry_clear, lane_has_capacity
 from loom.simulation.obstacles import occupies
 from loom.simulation.scenario import start_mission
 
@@ -41,7 +41,7 @@ PORTS = {"A": 0.0, "B": 120.0, "C": 240.0}
 
 
 def scene(
-    reserve: float = 0.85, width: float = STUDY_WIDTH, entry_scope: str = "all"
+    reserve: float = 0.85, width: float = STUDY_WIDTH, entry_scope: EntryScope = "all"
 ) -> NetworkScene:
     """A and B, B and C joined by two-way corridors of adjacent lanes (D2-ADJ)."""
 
@@ -469,7 +469,7 @@ def test_a_package_on_a_lost_carrier_is_lost_and_the_fleet_shrinks() -> None:
     assert not any(e.package_id == "p2" for e in requests)
 
 
-def _entry_wait(entry_scope: str) -> tuple[int, int]:
+def _entry_wait(entry_scope: EntryScope) -> tuple[int, int]:
     """Decisions b1 waits to enter BC, and the decision a1 enters BA, at port B."""
 
     network = scene(entry_scope=entry_scope)
@@ -509,4 +509,4 @@ def test_admission_by_lane_still_waits_for_its_own_lane() -> None:
     other = network.corridors[BA]
     assert entry_clear(simulation, other.lanes[0], aircraft("x3"), "lane")
     with pytest.raises(ValueError):
-        entry_clear(simulation, lane_bc, aircraft("x2"), "node")
+        entry_clear(simulation, lane_bc, aircraft("x2"), "node")  # type: ignore[arg-type]

@@ -22,9 +22,9 @@ Select one category with `pytest -m acceptance` or `pytest -m regression`.
 
 ## Continuous integration
 
-Every push and pull request runs `.github/workflows/ci.yml` (issue 14), with no secret:
+Every pull request, and every push to `main`, runs `.github/workflows/ci.yml` (issues 14 and 25), with no secret:
 
-- **Linux, Python 3.12 and 3.14:** `uv sync --locked --group dev --extra experiments --extra service`, then `uv run ruff check src tests examples`, `uv run mypy` and `uv run pytest`. Each check runs even when an earlier one fails, so one run reports every problem. The six golden-master tests skip there.
+- **Linux, Python 3.12 and 3.14:** `uv sync --locked --group dev --extra experiments --extra service` (which also builds the physics engine `rust/loom_kernel`, D-33), then `uv run ruff check src tests examples`, `uv run mypy`, `uv run pytest` and, on 3.12, `cargo test` of the kernel. Each check runs even when an earlier one fails, so one run reports every problem. The six golden-master tests skip there.
 - **macOS on Apple silicon, Python 3.14:** the golden masters (`tests/test_golden.py`). The job first checks that the platform tag of the runner has recorded masters, and fails if it has none, so the golden tests cannot pass by skipping. On 2026-12-05 the runner reproduced the masters recorded on the Mac bit for bit.
 
 Not covered: the viewer test (pygame is not installed), the experiments of `examples/*/run.py`, and other platforms. A golden failure on the runner with no change to the model means that the platform changed (numpy, Python or the runner image): check on the Mac before recording anything again.

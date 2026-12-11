@@ -6,10 +6,18 @@
 # The image holds Loom with the service extra at the versions of uv.lock, and
 # no development tool.
 FROM python:3.12-slim AS build
+# The physics engine (rust/loom_kernel, D-33) is built from source: a C linker
+# and the Rust toolchain are needed in the build stage only.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+ENV PATH="/root/.cargo/bin:$PATH"
 RUN pip install --no-cache-dir uv
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src ./src
+COPY rust ./rust
 RUN uv sync --locked --no-dev --extra service --no-editable
 
 FROM python:3.12-slim
