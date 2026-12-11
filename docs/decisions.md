@@ -454,3 +454,13 @@ Source: item SP of the atlas. The author set the goal of 1,000 aircraft flying a
 - **Measured on the author's Mac** (Apple M1 Pro, independent verification, 2026-12-10): 2.25 times real time at 1000 aircraft (32 lanes), 2.22 with 112 lanes, 2.26 over 600 s with 1000 aircraft kept in flight on parallel corridors with the recorder on.
 - **Against (−).** Two implementations of the physics to keep in step: a change to an equation needs both, and the parity test fails until both agree. The extension must be built on each machine. Results of the two engines may differ in the last bits (operation order of the norms).
 - **Rejected.** A GPU kernel (gate C6: the Rust engine already exceeds real time at 1000 aircraft; at this size a GPU round trip per step costs more than the step); a call per aircraft or per physics step (the boundary cost dominates); moving the decisions to Rust now (they take 63% of the Rust run at 1000 aircraft but the ratio already exceeds 2; this is the next step if the author's machine falls short).
+
+## 11. Admission by lane (2026-12-11)
+
+### D-28. The entry check of F5 can count only the aircraft of the admitting lane
+
+F5 admits the first aircraft of a lane's queue when the lane holds fewer than N_av aircraft and the space between the entry and the rearmost aircraft of the lane is at least the design spacing s. `entry_clear` checked s against every active aircraft. Lanes that start at the same point (all lanes of a droneport, D2-ADJ) then shared one entry: a departure or an arrival on any lane held every other lane. The note of D4b (2026-12-07) recorded this as the way F5 acts on a shared port. In a city network it bounds a droneport to about one lane's design flow: in the DASC validation of 2026-12-10 (Clark, reserve 0.9) about 300 of 1,600 aircraft flew and the network delivered a fifth of its lane capacity.
+
+Decision of the author on 2026-12-11: the check follows F5 as written. `entry_clear(..., scope)`, `admit(..., entry_scope)` and `NetworkScene(..., entry_scope)` take "lane" (only the aircraft whose mission is on the lane count) or "all" (every active aircraft, the behavior before). The default stays "all", so the golden masters and every earlier result reproduce; callers that want F5 as written pass "lane". No other rule is added: encounters between lanes near a port are not held back at entry, and the physics and the recorder measure them as losses of separation and collisions.
+
+Tests: `test_admission_by_lane_ignores_the_return_on_the_adjacent_lane`, `test_admission_by_lane_still_waits_for_its_own_lane` (tests/test_network.py); both fail when the scope is ignored.

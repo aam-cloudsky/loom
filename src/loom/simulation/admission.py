@@ -12,9 +12,10 @@ conditions, checked together (decisions F5 and A1):
    so the reserve R stays free as an operational limit even when traffic
    compresses towards the floor (a blocked lane). This is an occupancy
    constraint, not a separation guarantee.
-2. **Entry spacing (space, not time):** every active aircraft is at least
+2. **Entry spacing (space, not time):** the aircraft of the lane are at least
    the lane's design spacing s = L / N_av from the lane origin, centre to
-   centre (``models/separation.py``). Since N_av <= N_max,
+   centre (``models/separation.py``). With ``entry_scope="all"`` (the default,
+   the behavior before D-28) every active aircraft counts. Since N_av <= N_max,
    s >= slot(v_min): the floor is respected at entry.
 
 A lane can have capacity but no room at the entry (condition 2), or room at
@@ -30,13 +31,14 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from typing import Literal
 
 import numpy as np
 
 from loom.models.aircraft import Aircraft, AircraftId
 from loom.models.corridor import Corridor
 from loom.models.lane import Lane
-from loom.models.mission import Mission
+from loom.models.mission import Mission, lane_of
 from loom.models.separation import AircraftProfile
 from loom.simulation.scenario import start_mission
 from loom.simulation.simulation import Simulation
@@ -65,13 +67,35 @@ def lane_has_capacity(lane: Lane, aircraft: Aircraft) -> bool:
     return lane_occupancy(lane) < available
 
 
-def entry_clear(simulation: Simulation, lane: Lane, aircraft: Aircraft) -> bool:
-    """Return whether every active aircraft is at least s from the origin."""
+EntryScope = Literal["all", "lane"]
+
+
+def entry_clear(
+    simulation: Simulation,
+    lane: Lane,
+    aircraft: Aircraft,
+    scope: EntryScope = "all",
+) -> bool:
+    """Return whether the aircraft that count are at least s from the origin.
+
+    scope "lane" (F5 as written, D-28): the aircraft whose mission is on this
+    lane count. scope "all" (the behavior before D-28, kept as the default):
+    every active aircraft counts, so lanes that start at the same point share
+    one entry.
+    """
 
     needed = admission_spacing(lane, aircraft)
+    if scope == "lane":
+        others = [
+            m.aircraft for m in simulation.missions.values() if lane_of(m) is lane
+        ]
+    elif scope == "all":
+        others = list(simulation.registry.active())
+    else:
+        raise ValueError(f"unknown entry scope {scope!r}")
     return all(
         float(np.linalg.norm(other.position - lane.origin)) >= needed
-        for other in simulation.registry.active()
+        for other in others
     )
 
 
@@ -104,7 +128,11 @@ class OriginQueue:
 
 
 def admit(
-    simulation: Simulation, queue: OriginQueue, *, reuse_aircraft: bool = False
+    simulation: Simulation,
+    queue: OriginQueue,
+    *,
+    reuse_aircraft: bool = False,
+    entry_scope: EntryScope = "all",
 ) -> list[Mission]:
     """Start the missions that the admission rule allows now (FIFO).
 
@@ -119,7 +147,7 @@ def admit(
         aircraft, requested = queue.waiting[0]
         if not (
             lane_has_capacity(lane, aircraft)
-            and entry_clear(simulation, lane, aircraft)
+            and entry_clear(simulation, lane, aircraft, entry_scope)
         ):
             break
         mission = start_mission(
