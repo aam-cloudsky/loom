@@ -464,3 +464,5 @@ F5 admits the first aircraft of a lane's queue when the lane holds fewer than N_
 Decision of the author on 2026-12-11: the check follows F5 as written. `entry_clear(..., scope)`, `admit(..., entry_scope)` and `NetworkScene(..., entry_scope)` take "lane" (only the aircraft whose mission is on the lane count) or "all" (every active aircraft, the behavior before). The default stays "all", so the golden masters and every earlier result reproduce; callers that want F5 as written pass "lane". No other rule is added: encounters between lanes near a port are not held back at entry, and the physics and the recorder measure them as losses of separation and collisions.
 
 Tests: `test_admission_by_lane_ignores_the_return_on_the_adjacent_lane`, `test_admission_by_lane_still_waits_for_its_own_lane` (tests/test_network.py); both fail when the scope is ignored.
+
+Note of 2026-12-11 (decision DA-49 of the DASC work): admission by lane is the rule of the model from now on; `entry_scope="all"` stays as the default only so that the golden masters and earlier results reproduce, and is kept as history.
