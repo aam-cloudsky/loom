@@ -69,7 +69,7 @@ class Corridor:
 
     def has_arrived(self, position: Position, radius: float = 0.0) -> bool:
         """Return whether a position has crossed the end of the corridor, or lies
-        within ``radius`` of the destination point (the landing circle, D-25).
+        within ``radius`` of the destination point (the landing circle, D-29).
 
         Modelling hypothesis: only the longitudinal progress counts
         (s >= L); lateral and vertical offsets are ignored.

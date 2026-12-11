@@ -1,4 +1,4 @@
-"""The Rust engine runs the same physics as the Python engine (item SP, D-27).
+"""The Rust engine runs the same physics as the Python engine (item SP, D-31).
 
 Every golden scenario and two scenes of the pace bench run with both engines.
 Expected: the same aircraft at the same decision boundaries, the same event

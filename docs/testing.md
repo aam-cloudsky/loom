@@ -14,7 +14,7 @@
 
 Select one category with `pytest -m acceptance` or `pytest -m regression`.
 
-**Historical mode (D-25):** the masters were recorded before landing at the droneport (D-25). `tests/golden.py` runs them with `landing=False` (`historical_landing`), so they keep checking every other part of the physics bit for bit; the landing rule is checked by `tests/test_landing.py`.
+**Historical mode (D-29):** the masters were recorded before landing at the droneport (D-29). `tests/golden.py` runs them with `landing=False` (`historical_landing`), so they keep checking every other part of the physics bit for bit; the landing rule is checked by `tests/test_landing.py`.
 
 **Platform of the golden masters:** bit identity holds only on the same platform. The tag is `<sys.platform>-<machine>-py<major>.<minor>-numpy<version>`, for example `linux-x86_64-py3.13-numpy2.5.3`. The manifest keeps, for each scenario, the Loom commit and date of its recording, whether the model or the examples had uncommitted changes, its sample count and event counts, and the SHA-256 of its file. Skip the slow tests with `pytest -m "not slow"`.
 

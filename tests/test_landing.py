@@ -1,4 +1,4 @@
-"""Landing at a droneport (D-25).
+"""Landing at a droneport (D-29).
 
 An aircraft that has flown the whole corridor (s >= L), or whose centre comes
 within one aircraft size (2r) of the destination point, is absorbed in that

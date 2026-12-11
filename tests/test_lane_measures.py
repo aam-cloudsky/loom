@@ -46,7 +46,7 @@ def test_lane_entry_and_exit_times_give_the_latency() -> None:
     # (acceleration from v_min, cruise, braking to v_min) over the lane.
     lane = sim.corridors[0].lanes[0]
     a, v_min, v_op, length = plane.a_max, lane.min_speed, lane.operating_speed, 600.0
-    # The aircraft lands one aircraft size before the end (D-25): integrate to L - 2r.
+    # The aircraft lands one aircraft size before the end (D-29): integrate to L - 2r.
     x = np.linspace(0.0, length - 2.0 * plane.radius, 600_001)
     v_ref = np.minimum.reduce(
         [

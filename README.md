@@ -72,7 +72,7 @@ The same checks run on every push and pull request, on Linux, with the golden ma
 ## Many aircraft: the Rust engine
 
 The physics phase also runs in Rust, with the same equations
-(`rust/loom_kernel`, decision D-27). Build the extension once:
+(`rust/loom_kernel`, decision D-31). Build the extension once:
 
 ```bash
 uv pip install ./rust/loom_kernel

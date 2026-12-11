@@ -74,6 +74,6 @@ def simulation(
         corridors=[corridor(length, cruise)],
         # The tests keep the 240 Hz step their expected values were derived at
         # (the example configurations write it too); the library default is
-        # 60 Hz (D-26).
+        # 60 Hz (D-30).
         config=SimulationConfig(physics_dt=1.0 / 240.0, check_invariants=check),
     )

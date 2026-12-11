@@ -227,11 +227,11 @@ SCENARIOS: dict[str, Callable[[], None]] = {
 def historical_landing() -> Iterator[None]:
     """Run every simulation created in the block with ``landing=False``.
 
-    The six golden masters were recorded before D-25 (landing at the droneport
+    The six golden masters were recorded before D-29 (landing at the droneport
     in the physics step), when an arriving aircraft stayed active until the
     decision boundary. They are kept as the historical regression contract
     and run in that mode; the landing rule itself is covered by
-    ``tests/test_landing.py`` (docs/decisions.md, D-25).
+    ``tests/test_landing.py`` (docs/decisions.md, D-29).
     """
 
     original = Simulation.__post_init__

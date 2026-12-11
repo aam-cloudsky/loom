@@ -56,11 +56,11 @@ class SimulationConfig:
     reference_update: str = SEMI_IMPLICIT_EULER
     detect_overlaps: bool = False
     landing: bool = True
-    """Absorb an aircraft at the physics step it lands (D-25): when it has flown
+    """Absorb an aircraft at the physics step it lands (D-29): when it has flown
     the whole corridor (s >= L) or its centre is within one aircraft size (2r)
     of the destination point. False keeps completion at the decision boundary only."""
     engine: str = "python"
-    """Engine of the physics phase (D-27): ``python`` (the reference) or ``rust``
+    """Engine of the physics phase (D-31): ``python`` (the reference) or ``rust``
     (the extension ``loom_kernel``, same equations). ``rust`` falls back to the
     Python engine when ``detect_overlaps`` is set."""
 
@@ -321,7 +321,7 @@ class Simulation:
         self._touching = touching
 
     def _land(self, active: list[Aircraft]) -> bool:
-        """Absorb every aircraft that landed in this physics step (D-25).
+        """Absorb every aircraft that landed in this physics step (D-29).
 
         A landed aircraft leaves the active set at once: it is no longer moved,
         seen as an obstacle, or tested for contact and separation. Its mission is

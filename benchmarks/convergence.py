@@ -1,4 +1,4 @@
-"""Physics-rate convergence (item SP, D-26): golden scenarios at 60 and 120 Hz.
+"""Physics-rate convergence (item SP, D-30): golden scenarios at 60 and 120 Hz.
 
 For each scenario the decision-boundary samples are compared aircraft by
 aircraft, wherever the same aircraft is present at the same time: the largest

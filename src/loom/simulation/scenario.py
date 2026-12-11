@@ -214,7 +214,7 @@ def complete_arrived(
     landed: set[str] | frozenset[str] = frozenset(),
 ) -> list[Mission]:
     """Complete every mission whose aircraft has arrived (s >= L) or has landed
-    during the last interval (``landed``, D-25)."""
+    during the last interval (``landed``, D-29)."""
 
     arrived = [
         mission

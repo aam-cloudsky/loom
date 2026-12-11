@@ -15,7 +15,7 @@ conditions, checked together (decisions F5 and A1):
 2. **Entry spacing (space, not time):** the aircraft of the lane are at least
    the lane's design spacing s = L / N_av from the lane origin, centre to
    centre (``models/separation.py``). With ``entry_scope="all"`` (the default,
-   the behavior before D-28) every active aircraft counts. Since N_av <= N_max,
+   the behavior before D-32) every active aircraft counts. Since N_av <= N_max,
    s >= slot(v_min): the floor is respected at entry.
 
 A lane can have capacity but no room at the entry (condition 2), or room at
@@ -78,8 +78,8 @@ def entry_clear(
 ) -> bool:
     """Return whether the aircraft that count are at least s from the origin.
 
-    scope "lane" (F5 as written, D-28): the aircraft whose mission is on this
-    lane count. scope "all" (the behavior before D-28, kept as the default):
+    scope "lane" (F5 as written, D-32): the aircraft whose mission is on this
+    lane count. scope "all" (the behavior before D-32, kept as the default):
     every active aircraft counts, so lanes that start at the same point share
     one entry.
     """

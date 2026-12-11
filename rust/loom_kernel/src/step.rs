@@ -2,7 +2,7 @@
 //!
 //! Each physics step, in the order of the Python engine:
 //! 1. advance every active aircraft from one snapshot (held commands);
-//! 2. land the aircraft that reached their droneport (D-25);
+//! 2. land the aircraft that reached their droneport (D-29);
 //! 3. detect contacts among the active aircraft (uniform grid, COL-LOSS);
 //! 4. for each lane, derive its obstacles and advance its references (IDM);
 //!    then move references that reached the lane end to the destination.
@@ -87,7 +87,7 @@ pub fn advance_interval(
             ac.acc[i] = a;
         }
 
-        // 2. Landing (D-25).
+        // 2. Landing (D-29).
         let mut active = active;
         if landing {
             for &i in &active {

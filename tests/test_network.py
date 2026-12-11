@@ -488,7 +488,7 @@ def _entry_wait(entry_scope: str) -> tuple[int, int]:
 
 
 def test_admission_by_lane_ignores_the_return_on_the_adjacent_lane() -> None:
-    # D-28: with entry_scope "lane" only the aircraft of BC count at its entry
+    # D-32: with entry_scope "lane" only the aircraft of BC count at its entry
     # (F5 as written), so b1 no longer waits for a1 leaving B on BA.
     shared, _ = _entry_wait("all")
     by_lane, _ = _entry_wait("lane")

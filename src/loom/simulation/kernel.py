@@ -1,4 +1,4 @@
-"""Physics phase in Rust (item SP, D-27).
+"""Physics phase in Rust (item SP, D-31).
 
 ``SimulationConfig(engine="rust")`` runs the physics substeps of a decision
 interval in the extension ``loom_kernel`` (``rust/loom_kernel``). This module
