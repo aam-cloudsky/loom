@@ -79,6 +79,17 @@ The same checks run on every push and pull request, on Linux, with the golden ma
 Details and open questions: `docs/architecture.md` §12–§13.
 
 
+## Loom as a service
+
+Loom can also run as a process of its own. A client describes a network in meters, starts a run and receives the positions of the aircraft over a WebSocket while the run advances:
+
+```bash
+uv sync --locked --extra service
+uv run python -m loom.service --port 8100
+```
+
+The description of a network, the commands and the frames are in [`docs/service.md`](docs/service.md). The service is an optional extra; the core keeps numpy, pyyaml and scipy.
+
 ## Documentation
 
 Start at [`docs/README.md`](docs/README.md): reading order, the status (current, analysis, proposal, historical) of every document, the research question and the roadmap.

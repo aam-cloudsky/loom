@@ -382,3 +382,46 @@ Source: Loom issue #19 (D4b of the roadmap): two corridors crossing in one simul
 - **Against (−).** Bodies overlap for at most one decision interval (1/15 s) before the removal, because activation and deactivation happen only at boundaries. Detection at every physics step costs time: +2% to +13% on the six golden scenarios, of the order of the spread of the machine; trajectories bit-identical.
 - **Consequences.** `TrafficRecorder` records lost flights apart from completed ones; `StudyMeasures` counts losses apart from completions; `IntruderProcess` retires a lost intruder; `NetworkScene` counts the package of a lost carrier as lost (released = waiting + in flight + delivered + lost) and the fleet of its port shrinks.
 - **Open finding for the author.** Two compliant aircraft that reach a crossing within about 0.3 s of each other touch: each enters the volume of the other's lane at the same boundary, too late to stop (`tests/test_crossing_network.py`, F2; under heavy traffic on both corridors, one contact between two empty returns in 300 s, `tests/test_network_measures.py`). D1 allows it. Whether the model should prevent it is not decided here.
+
+## 9. Loom as a service (2026-12-09)
+
+Source: Loom issue #21 (FF1 of the roadmap): the service of Loom for a network. Design decided with the author on 2026-12-05 (the service of Loom, LS-1 to LS-11 of the thesis atlas): Loom is a process of its own, commanded over HTTP, with frames over a WebSocket; Loom holds no geography.
+
+### D-25. The service is a third layer, behind an optional extra
+- **Decision.** The service lives in `loom.service`. It may import the core and the experiment toolset; neither imports it (`tests/test_layers.py`). The web packages (fastapi, uvicorn, websockets) are the optional extra `service`, and only `loom.service.app` and `loom.service.__main__` import them. `import loom` works without the extra.
+- **For (+).** The core keeps numpy, pyyaml and scipy. The session, the description and the paced worker have no web dependency, so they are tested in process, fast and deterministic.
+- **Against (−).** Three layers to keep apart instead of two.
+- **Rejected.** A separate repository for the service (two repositories to version together for one protocol); the service inside `loom.experiments` (it would pull pandas and pyarrow into a server).
+
+### D-26. A session is built from one description, and the toy demand is a policy of the service
+- **Decision.** A client sends one JSON document: droneports in meters, two-way corridors with their lane parameters, the fleet at each end, the aircraft profile and the interval of a toy demand (`docs/service.md`). Every value comes from the client; an unknown key or an invalid value is rejected with the path of the entry. Each corridor carries its own capacity reserve. The session places the lanes with `two_way_corridors` (D-22) and puts every corridor in one simulation (D-24). The toy demand releases one package on each directed leg at the first decision boundary at or after each multiple of the interval.
+- **For (+).** Loom stays a mechanism: which aircraft exist and what is released are policies of the code that uses it. The description is the first serializable form of a whole network.
+- **Against (−).** The toy demand is not a demand model: every leg gets the same rate, whatever its length. With a long corridor and a small fleet the queue of a leg grows without bound.
+- **Rejected.** A demand inside the core; lane values fixed by the service (they are study parameters).
+- **Identifiers.** An aircraft is `origin>destination#n`; a package of the toy demand is `origin>destination:k`. A droneport name therefore holds none of `>`, `#`, `:`.
+
+### D-27. Commands over HTTP, frames over a WebSocket, a paced clock that never owes time
+- **Decision.**
+  - Commands, each one answered: open, start with a rate, pause, reset, close, read the state. 404 for an unknown session, 409 for a command the mode does not allow, 422 with the path for an invalid description.
+  - The paced clock advances one decision interval at a time, at the rate asked or as fast as the machine allows. When the machine is slower than the rate asked, the clock does not run faster afterwards to recover: after half a real second of delay it starts counting again from the present. A pause takes effect at the next decision boundary. The rate reached is measured over the last three real seconds.
+  - The stream sends `hello`, then frames of the aircraft channel after `subscribe` with a period in simulated seconds. The sequence number counts the frames of that stream. Only the latest frame is kept for a client that does not read.
+- **For (+).** A slow client never delays the run. The run is the same whatever the pacing: the clock decides when a decision interval runs, never what it computes, so two equal sessions give equal frames.
+- **Against (−).** A client that falls behind loses frames; it sees the gap in the sequence numbers.
+- **Threads.** While a run is running only the worker touches the session, and it takes no lock. A reader gets the state the worker published after its last decision interval. A first version held one lock around each decision interval: when the machine was slower than the rate asked the worker never slept, the readers starved, and the service stopped answering (found with the network of 16 corridors at rate 20; `tests/test_service_app.py::test_the_service_answers_while_the_run_is_slower_than_the_rate_asked`).
+- **Not done here.** The stepped clock (advance N intervals), the log of commands with replay bit for bit, and channels other than aircraft.
+
+### D-28. The pace of a network run (a measurement)
+- **What was measured.** A session advanced in process with no pacing (`tools/service_pace.py`), on Linux x86_64 with two cores, Python 3.13.18, at the commit of this decision. The result is the highest rate the paced clock can reach, in simulated seconds for each real second. Lanes of 10 m, reserve 0.2, operating speed 15 m/s.
+
+  | Network | Fleet at each end | Toy demand | Aircraft flying (mean, max) | Rate reached |
+  |---|---|---|---|---|
+  | 16 corridors, no aircraft | 0 | none | 0 | 36.5 (20 s simulated, one run) |
+  | 1 corridor of 5 km | 2 | every 30 s | 2.5, 4 | 19.7 (40 s simulated, one run) |
+  | 4 corridors of 2 to 5 km | 2 | every 30 s | 9.7, 16 | 4.5 (40 s simulated, one run) |
+  | 16 corridors of 1.5 to 11 km, 17 droneports | 1 | every 600 s | 30.3, 32 | 1.14 median of three runs of 300 s simulated (1.17, 1.14, 1.13) |
+  | The same | 2 | every 60 s | 57.4, 64 | 0.57 (one run of 300 s simulated) |
+
+- **Reading.** The cost of one simulated second grows a little faster than the number of aircraft flying: about 0.05 s of processing with 2.5 aircraft, 0.22 s with 10, 0.9 s with 30 and 1.8 s with 57. A network with about 30 aircraft flying follows real time on this machine; about 8 aircraft give five times real time. The three runs of the fourth row released 32 packages and delivered 14 each, as determinism requires.
+- **Where the time goes.** A profile of the fourth row (60 decision intervals): 48% of the time is `loom.simulation.obstacles.lane_obstacles`, which calls `occupies` once for every lane and every active aircraft at every physics step (32 lanes, 32 aircraft, 16 physics steps for each decision). The rest is the motion of the references and of the aircraft.
+- **Not changed here.** The core is outside this issue. A proposal for a later one: skip, before `occupies`, the aircraft that are outside the bounding box of the lane. It changes no result if the box contains the volume of the lane, and the golden masters can confirm it.
+- **Consequence for a client.** The toy demand and the fleet decide how many aircraft fly, and so the rate. The state reports the rate reached next to the rate asked.

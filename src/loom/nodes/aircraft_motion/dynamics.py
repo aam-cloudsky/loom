@@ -116,20 +116,14 @@ def shape_acceleration(
         delta_t=delta_t,
     )
 
-    acceleration_change = (
-        target_acceleration
-        - acceleration
-    )
+    acceleration_change = target_acceleration - acceleration
 
     feasible_change = _limit_magnitude(
         acceleration_change,
         max_jolt * delta_t,
     )
 
-    feasible_acceleration = Acceleration(
-        acceleration
-        + feasible_change
-    )
+    feasible_acceleration = Acceleration(acceleration + feasible_change)
 
     feasible_acceleration = _prioritize_tangential_limit(
         velocity=velocity,
@@ -159,9 +153,7 @@ def _limit_velocity_envelope(
 ) -> Acceleration:
     """Limit tangential acceleration according to the velocity envelope."""
 
-    speed = float(
-        np.linalg.norm(velocity)
-    )
+    speed = float(np.linalg.norm(velocity))
 
     if speed == 0.0:
         return acceleration
@@ -176,18 +168,14 @@ def _limit_velocity_envelope(
     )
 
     perpendicular_acceleration = (
-        acceleration
-        - tangential_acceleration
-        * velocity_direction
+        acceleration - tangential_acceleration * velocity_direction
     )
 
     limited_tangential_acceleration = min(
         tangential_acceleration,
         _maximum_tangential_acceleration(
             speed=speed,
-            perpendicular_magnitude=float(
-                np.linalg.norm(perpendicular_acceleration)
-            ),
+            perpendicular_magnitude=float(np.linalg.norm(perpendicular_acceleration)),
             max_velocity=max_velocity,
             max_jolt=max_jolt,
             delta_t=delta_t,
@@ -196,8 +184,7 @@ def _limit_velocity_envelope(
 
     return Acceleration(
         perpendicular_acceleration
-        + limited_tangential_acceleration
-        * velocity_direction
+        + limited_tangential_acceleration * velocity_direction
     )
 
 
@@ -225,19 +212,14 @@ def _maximum_tangential_acceleration(
     )
 
     look_ahead_limit = effective_jolt * (
-        -delta_t
-        + np.sqrt(
-            delta_t**2
-            + 2.0 * remaining_velocity / effective_jolt
-        )
+        -delta_t + np.sqrt(delta_t**2 + 2.0 * remaining_velocity / effective_jolt)
     )
 
     next_step_limit = (
         np.sqrt(
             max(
                 0.0,
-                max_velocity**2
-                - (perpendicular_magnitude * delta_t) ** 2,
+                max_velocity**2 - (perpendicular_magnitude * delta_t) ** 2,
             )
         )
         - speed
@@ -267,9 +249,7 @@ def _prioritize_tangential_limit(
     and the remaining budget is given to the perpendicular change.
     """
 
-    speed = float(
-        np.linalg.norm(velocity)
-    )
+    speed = float(np.linalg.norm(velocity))
 
     if speed == 0.0:
         return acceleration
@@ -277,18 +257,13 @@ def _prioritize_tangential_limit(
     velocity_direction = velocity / speed
     jolt_budget = max_jolt * delta_t
 
-    previous_tangential = float(
-        np.dot(previous_acceleration, velocity_direction)
-    )
+    previous_tangential = float(np.dot(previous_acceleration, velocity_direction))
     previous_perpendicular = (
-        previous_acceleration
-        - previous_tangential * velocity_direction
+        previous_acceleration - previous_tangential * velocity_direction
     )
 
     for _ in range(3):
-        tangential = float(
-            np.dot(acceleration, velocity_direction)
-        )
+        tangential = float(np.dot(acceleration, velocity_direction))
         perpendicular = acceleration - tangential * velocity_direction
 
         maximum_tangential = _maximum_tangential_acceleration(
@@ -309,9 +284,7 @@ def _prioritize_tangential_limit(
 
         tangential_change = new_tangential - previous_tangential
 
-        perpendicular_budget = np.sqrt(
-            max(0.0, jolt_budget**2 - tangential_change**2)
-        )
+        perpendicular_budget = np.sqrt(max(0.0, jolt_budget**2 - tangential_change**2))
 
         perpendicular_change = _limit_magnitude(
             perpendicular - previous_perpendicular,
@@ -335,14 +308,9 @@ def _validate_velocity_feasibility(
 ) -> None:
     """Ensure the next kinematic state does not exceed maximum speed."""
 
-    next_velocity = (
-        velocity
-        + acceleration * delta_t
-    )
+    next_velocity = velocity + acceleration * delta_t
 
-    next_speed = float(
-        np.linalg.norm(next_velocity)
-    )
+    next_speed = float(np.linalg.norm(next_velocity))
 
     if next_speed > max_velocity * (1.0 + SPEED_TOLERANCE):
         raise RuntimeError(
@@ -358,13 +326,9 @@ def _limit_magnitude(
 ) -> np.ndarray:
     """Limit vector magnitude while preserving its direction."""
 
-    magnitude = float(
-        np.linalg.norm(vector)
-    )
+    magnitude = float(np.linalg.norm(vector))
 
     if magnitude <= maximum or magnitude == 0.0:
         return vector
 
-    return vector * (
-        maximum / magnitude
-    )
+    return vector * (maximum / magnitude)

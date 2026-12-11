@@ -40,8 +40,7 @@ class Formation:
         """Return whether a reference belongs to this formation (by identity)."""
 
         return any(
-            member is reference
-            for member in (*self.in_transit, *self.at_destination)
+            member is reference for member in (*self.in_transit, *self.at_destination)
         )
 
     def remove(self, reference: ReferenceParticle) -> None:

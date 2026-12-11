@@ -22,10 +22,7 @@ def integrate_velocity(
     delta_t: Time,
 ) -> Velocity:
     """Integrate velocity under constant acceleration."""
-    return Velocity(
-        velocity
-        + acceleration * delta_t
-    )
+    return Velocity(velocity + acceleration * delta_t)
 
 
 def integrate_position(
@@ -35,11 +32,7 @@ def integrate_position(
     delta_t: Time,
 ) -> Position:
     """Integrate position under constant acceleration."""
-    return Position(
-        position
-        + velocity * delta_t
-        + 0.5 * acceleration * delta_t**2
-    )
+    return Position(position + velocity * delta_t + 0.5 * acceleration * delta_t**2)
 
 
 def integrate_motion(
