@@ -2,7 +2,7 @@
 name = "loom_kernel"
 version = "0.1.0"
 edition = "2021"
-description = "Physics step of Loom in Rust (item SP): the same equations as the Python engine."
+description = "The physics engine of Loom (decisions D-31 and D-33)."
 license = "Apache-2.0"
 publish = false
 

@@ -18,7 +18,6 @@ from loom import (
     start_mission,
 )
 from loom.nodes.reference_motion import flow as reference_motion
-from loom.nodes.reference_motion.lane_dynamics import LaneDynamics
 from loom.simulation.obstacles import formation_members
 
 DT = Time(1.0 / 240.0)
@@ -75,40 +74,6 @@ def test_an_obstacle_appearing_at_the_reference_freezes_it() -> None:
     reference_motion.advance(lane, [obstacle], DT)
     assert np.array_equal(reference.position, vec(100.0))
     assert np.array_equal(reference.velocity, vec(0.0))
-
-
-def test_ballistic_update_stops_without_negative_speed() -> None:
-    lane = corridor().lanes[0]
-    reference = ReferenceParticle(
-        Position(vec(100.0)), Velocity(vec(0.01)), 20.0, A_MAX, A_MAX, 1.0, 2.08
-    )
-    position, velocity = LaneDynamics._integrate_ballistic(
-        particle=reference,
-        lane=lane,
-        position=100.0,
-        speed=0.01,
-        acceleration=-5.0,
-        dt=Time(0.1),
-    )
-    assert velocity[0] == 0.0
-    assert position[0] == pytest.approx(100.0 + 0.01**2 / (2 * 5.0))
-
-
-def test_ballistic_update_matches_constant_acceleration_kinematics() -> None:
-    lane = corridor().lanes[0]
-    reference = ReferenceParticle(
-        Position(vec(0.0)), Velocity(vec(10.0)), 20.0, A_MAX, A_MAX, 1.0, 2.08
-    )
-    position, velocity = LaneDynamics._integrate_ballistic(
-        particle=reference,
-        lane=lane,
-        position=0.0,
-        speed=10.0,
-        acceleration=2.0,
-        dt=Time(0.5),
-    )
-    assert position[0] == pytest.approx(10.0 * 0.5 + 0.5 * 2.0 * 0.25)
-    assert velocity[0] == pytest.approx(11.0)
 
 
 def test_reference_update_scheme_is_validated() -> None:

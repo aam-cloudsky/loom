@@ -1,9 +1,10 @@
 //! Reduced-order aircraft dynamics and kinematics.
 //!
-//! Port of `loom.nodes.aircraft_motion.dynamics` and `kinematics`: the held
-//! command is limited by the acceleration bound, the velocity envelope (with
-//! one-step look-ahead under bounded jolt) and the jolt bound, then integrated
-//! under constant acceleration. Names follow the Python functions.
+//! The held command is limited by the acceleration bound, the velocity envelope (with
+//! one-step look-ahead under bounded jolt) and the jolt bound, then integrated under
+//! constant acceleration. The derivation of the envelope is in the docstring of
+//! `loom.nodes.aircraft_motion.dynamics`. This code was ported from the Python engine
+//! (item SP, D-31), which was removed in issue #25 (D-33); names follow its functions.
 
 use crate::vec3::{pow, V3};
 
@@ -64,7 +65,8 @@ pub fn maximum_tangential_acceleration(
 ) -> f64 {
     let remaining = (lim.v_max - speed).max(0.0);
     let effective_jolt = (lim.j_max - pow(perpendicular, 2.0) / speed).max(0.5 * lim.j_max);
-    let look_ahead = effective_jolt * (-dt + (pow(dt, 2.0) + 2.0 * remaining / effective_jolt).sqrt());
+    let look_ahead =
+        effective_jolt * (-dt + (pow(dt, 2.0) + 2.0 * remaining / effective_jolt).sqrt());
     let pd = perpendicular * dt;
     let next_step = ((pow(lim.v_max, 2.0) - pow(pd, 2.0)).max(0.0).sqrt() - speed) / dt;
     look_ahead.min(next_step)

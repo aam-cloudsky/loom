@@ -20,7 +20,6 @@ from loom import (
 from loom.nodes.aircraft_motion import flow as aircraft_motion
 from loom.nodes.piloting import flow as piloting
 from loom.nodes.reference_motion import flow as reference_motion
-from loom.nodes.reference_motion.lane_dynamics import LaneDynamics
 
 DT = Time(1.0 / 240.0)
 
@@ -142,24 +141,6 @@ def test_obstacle_is_a_leader_and_is_not_moved() -> None:
         reference_motion.advance(free_lane, [], DT)
     assert np.array_equal(obstacle.position, before)
     assert reference.velocity[0] < free.velocity[0]
-
-
-def test_lane_operating_speed_caps_reference_speed() -> None:
-    reference = ReferenceParticle(
-        Position(vec(1000.0)), Velocity(vec(15.0)), 20.0, A_MAX, A_MAX, 1.0, 2.08
-    )
-    capped = corridor(cruise=15.0).lanes[0]
-    assert (
-        LaneDynamics._reference_speed(particle=reference, lane=capped, position=1000.0)
-        == 15.0
-    )
-    uncapped = corridor(cruise=1e9).lanes[0]
-    assert (
-        LaneDynamics._reference_speed(
-            particle=reference, lane=uncapped, position=1000.0
-        )
-        == 20.0
-    )
 
 
 def test_reference_reaching_destination_is_held() -> None:

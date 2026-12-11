@@ -1,4 +1,8 @@
-"""Independent geometric and set membership checks for SP."""
+"""Independent checks of landing (D-29), contact order and lane obstacles.
+
+Written for the verification of item SP (tests/verify_sp, now part of the
+suite); every rule runs in the kernel (D-33).
+"""
 
 import math
 import re
@@ -20,20 +24,19 @@ from test_landing import converging
 
 def test_defaults_and_examples():
     c = SimulationConfig()
-    assert (c.engine, c.physics_dt, c.substeps) == ("python", 1 / 60, 4)
-    files = list((Path(__file__).resolve().parents[2] / "examples").rglob("*.yaml"))
+    assert (c.physics_dt, c.substeps) == (1 / 60, 4)
+    files = list((Path(__file__).resolve().parents[1] / "examples").rglob("*.yaml"))
     assert files
     for path in files:
         assert re.search(r"(?m)^\s*physics_dt:\s*1/240\b", path.read_text()), path
 
 
-@pytest.mark.parametrize("engine", ["python", "rust"])
 @pytest.mark.parametrize(
     ("gap", "side", "lands"), [(4.15, 0, True), (4.17, 0, False), (0, 50, True)]
 )
-def test_first_step(engine, gap, side, lands):
+def test_first_step(gap, side, lands):
     route = corridor(100)
-    sim = Simulation([route], SimulationConfig(engine=engine))
+    sim = Simulation([route], SimulationConfig())
     a = aircraft("a")
     start_mission(sim.registry, sim.missions, a, route, 0.0, 0.0)
     # At 6 m/s the first step advances 10 cm.
@@ -61,10 +64,9 @@ def test_first_step(engine, gap, side, lands):
         assert not sim.collisions
 
 
-@pytest.mark.parametrize("engine", ["python", "rust"])
-def test_contact_precedes_arrival(engine):
+def test_contact_precedes_arrival():
     route = corridor(100)
-    sim = Simulation([route], SimulationConfig(engine=engine))
+    sim = Simulation([route], SimulationConfig())
     a = aircraft("a")
     start_mission(sim.registry, sim.missions, a, route, 0.0, 0.0)
     a.position = vec(95.6)

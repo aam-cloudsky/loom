@@ -1,6 +1,6 @@
 //! The physics phase of one decision interval (`Simulation.step` without observers).
 //!
-//! Each physics step, in the order of the Python engine:
+//! Each physics step, in this order:
 //! 1. advance every active aircraft from one snapshot (held commands);
 //! 2. land the aircraft that reached their droneport (D-29);
 //! 3. record overlapping bodies when asked (FR-W5, detect only), then detect contacts
@@ -389,7 +389,15 @@ mod tests {
         pos[0] = V3(500.0, 0.0, 0.0);
         pos[1] = V3(504.0, 0.0, 0.0);
         let radius: Vec<f64> = (0..400)
-            .map(|k| if k < 2 { 2.0 } else if k % 3 == 0 { 3.0 } else { 2.08 })
+            .map(|k| {
+                if k < 2 {
+                    2.0
+                } else if k % 3 == 0 {
+                    3.0
+                } else {
+                    2.08
+                }
+            })
             .collect();
         let active: Vec<usize> = (0..400).collect();
         let got = overlaps(&active, &pos, &radius);

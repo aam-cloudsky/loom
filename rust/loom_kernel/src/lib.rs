@@ -1,9 +1,11 @@
-//! Physics step of Loom in Rust (item SP, decisions C1 to C4 of `SP_BRIEFING.md`).
+//! The physics engine of Loom (item SP, D-31; the only engine since D-33).
 //!
 //! `lib.rs` only translates between NumPy arrays and the plain Rust types of
 //! `dynamics`, `lane` and `step`. The Python side (`loom.simulation.kernel`)
 //! gathers the state of a simulation into arrays, calls `advance_interval`
-//! once per decision interval, and writes the results back.
+//! once per decision interval, and writes the results back. The node functions
+//! `aircraft_motion.advance` and `reference_motion.advance` call `advance_aircraft`
+//! and `advance_lane`.
 
 pub mod dynamics;
 pub mod lane;
