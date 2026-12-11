@@ -215,7 +215,7 @@ class Simulation:
         physics step.
         """
 
-        if self.config.engine == "rust" and not self.config.detect_overlaps:
+        if self.config.engine == "rust":
             from loom.simulation import kernel
 
             kernel.step(self, on_physics_step)

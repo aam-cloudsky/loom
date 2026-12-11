@@ -143,6 +143,7 @@ def _interval(sim: Simulation, substeps: int) -> None:
         ref_vel,
         ref_par,
         touching,
+        sim.config.detect_overlaps,
     )
 
     for k, aircraft in enumerate(active):
@@ -165,6 +166,10 @@ def _interval(sim: Simulation, substeps: int) -> None:
     for s, i, j, clearance in out["onsets"]:
         a, b = active[i].id, active[j].id
         onsets.setdefault(s, []).append((min(a, b), max(a, b), clearance))
+    overlaps: dict[int, list[tuple[str, str, float]]] = {}
+    for s, i, j, clearance in out["overlaps"]:
+        a, b = active[i].id, active[j].id
+        overlaps.setdefault(s, []).append((min(a, b), max(a, b), clearance))
     intrusions: dict[int, list[Intrusion]] = {}
     for s, r, is_aircraft, k, gap, floor in out["intrusions"]:
         leader: ReferenceParticle | Aircraft = (
@@ -174,10 +179,12 @@ def _interval(sim: Simulation, substeps: int) -> None:
             Intrusion(references[r], leader, gap, floor)
         )
 
-    from loom.simulation.simulation import Collision
+    from loom.simulation.simulation import Collision, Overlap
 
     for s in range(substeps):
         time = (sim.physics_steps + 1) * dt
+        for first, second, clearance in sorted(overlaps.get(s, [])):
+            sim.overlaps.append(Overlap(time, first, second, clearance))
         for first, second, clearance in sorted(onsets.get(s, [])):
             sim.collisions.append(Collision(time, first, second, clearance))
             sim._doomed.update((first, second))

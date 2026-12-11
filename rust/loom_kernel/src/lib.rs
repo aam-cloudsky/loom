@@ -48,9 +48,10 @@ mod python {
     /// offsets into `member_ids`), `member_ids` (aircraft rows of each formation).
     /// References (r rows): `ref_pos`, `ref_vel` (r x 3, read and written), `ref_par`
     /// (r x 5: v_max, a_max, b_max, t_react, radius). `touching`: pairs in contact (k x 2).
+    /// `detect_overlaps`: also return every overlapping pair at every step (FR-W5).
     #[pyfunction]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (substeps, dt, ballistic, landing, ac_pos, ac_vel, ac_acc, ac_cmd, ac_par, ac_active, ac_doomed, ac_arrival, lane_par, lane_refs, ref_order, lane_members, member_ids, ref_pos, ref_vel, ref_par, touching))]
+    #[pyo3(signature = (substeps, dt, ballistic, landing, ac_pos, ac_vel, ac_acc, ac_cmd, ac_par, ac_active, ac_doomed, ac_arrival, lane_par, lane_refs, ref_order, lane_members, member_ids, ref_pos, ref_vel, ref_par, touching, detect_overlaps=false))]
     fn advance_interval<'py>(
         py: Python<'py>,
         substeps: usize,
@@ -74,6 +75,7 @@ mod python {
         mut ref_vel: PyReadwriteArray2<'py, f64>,
         ref_par: PyReadonlyArray2<'py, f64>,
         touching: PyReadonlyArray2<'py, i64>,
+        detect_overlaps: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         let par = ac_par.as_array();
         let arr = ac_arrival.as_array();
@@ -167,7 +169,15 @@ mod python {
         let events = py
             .allow_threads(|| {
                 step::advance_interval(
-                    substeps, dt, ballistic, landing, &lanes, &members, &mut ac, &mut refs,
+                    substeps,
+                    dt,
+                    ballistic,
+                    landing,
+                    detect_overlaps,
+                    &lanes,
+                    &members,
+                    &mut ac,
+                    &mut refs,
                     &mut pairs,
                 )
             })
@@ -188,6 +198,7 @@ mod python {
         let out = PyDict::new(py);
         out.set_item("landed", events.landed)?;
         out.set_item("onsets", events.onsets)?;
+        out.set_item("overlaps", events.overlaps)?;
         let intrusions: Vec<(usize, usize, bool, usize, f64, f64)> = events
             .intrusions
             .iter()

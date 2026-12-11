@@ -3,7 +3,8 @@
 //! Each physics step, in the order of the Python engine:
 //! 1. advance every active aircraft from one snapshot (held commands);
 //! 2. land the aircraft that reached their droneport (D-29);
-//! 3. detect contacts among the active aircraft (uniform grid, COL-LOSS);
+//! 3. record overlapping bodies when asked (FR-W5, detect only), then detect contacts
+//!    among the active aircraft (uniform grid, COL-LOSS);
 //! 4. for each lane, derive its obstacles and advance its references (IDM);
 //!    then move references that reached the lane end to the destination.
 
@@ -52,6 +53,8 @@ pub struct Events {
     pub landed: Vec<(usize, usize)>,
     pub onsets: Vec<(usize, usize, usize, f64)>,
     pub intrusions: Vec<(usize, Intrusion)>,
+    /// Pairs of active aircraft whose bodies overlap (clearance at most zero), every step.
+    pub overlaps: Vec<(usize, usize, usize, f64)>,
 }
 
 /// Run `substeps` physics steps. `members[l]` are the aircraft of lane l's formation;
@@ -62,6 +65,7 @@ pub fn advance_interval(
     dt: f64,
     ballistic: bool,
     landing: bool,
+    detect_overlaps: bool,
     lanes: &[Lane],
     members: &[HashSet<usize>],
     ac: &mut Aircraft,
@@ -108,7 +112,12 @@ pub fn advance_interval(
             active.retain(|&i| ac.active[i]);
         }
 
-        // 3. Contacts.
+        // 3. Overlaps (FR-W5, detect only), then contacts.
+        if detect_overlaps {
+            for (i, j, clearance) in overlaps(&active, &ac.pos, &ac.radius) {
+                events.overlaps.push((step, i, j, clearance));
+            }
+        }
         let now = contacts(&active, &ac.pos, &ac.radius);
         for (&(i, j), &clearance) in &now {
             if !touching.contains(&(i, j)) {
@@ -179,6 +188,62 @@ pub fn advance_interval(
     Ok(events)
 }
 
+/// Rows of the active aircraft by cell of a uniform grid of side `reach`.
+fn grid(active: &[usize], pos: &[V3], reach: f64) -> HashMap<(i64, i64, i64), Vec<usize>> {
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    for &i in active {
+        grid.entry(cell(pos[i], reach)).or_default().push(i);
+    }
+    grid
+}
+
+fn cell(p: V3, reach: f64) -> (i64, i64, i64) {
+    (
+        (p.0 / reach).floor() as i64,
+        (p.1 / reach).floor() as i64,
+        (p.2 / reach).floor() as i64,
+    )
+}
+
+/// Pairs (i, j) of active aircraft, i < j, whose surface clearance
+/// `|p_i - p_j| - r_i - r_j` is at most zero (`Simulation._record_overlaps`, FR-W5),
+/// sorted by row.
+fn overlaps(active: &[usize], pos: &[V3], radius: &[f64]) -> Vec<(usize, usize, f64)> {
+    let mut out = Vec::new();
+    if active.len() < 2 {
+        return out;
+    }
+    let reach = 2.0 * active.iter().map(|&i| radius[i]).fold(0.0_f64, f64::max);
+    if reach <= 0.0 {
+        return out;
+    }
+    let cells = grid(active, pos, reach);
+    for &i in active {
+        let (cx, cy, cz) = cell(pos[i], reach);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(list) = cells.get(&(cx + dx, cy + dy, cz + dz)) else {
+                        continue;
+                    };
+                    for &j in list {
+                        if j <= i {
+                            continue;
+                        }
+                        let gap = pos[i] - pos[j];
+                        let clearance = gap.dot(gap).sqrt() - radius[i] - radius[j];
+                        if clearance <= 0.0 {
+                            out.push((i, j, clearance));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by_key(|&(i, j, _)| (i, j));
+    out
+}
+
 /// Pairs of active aircraft whose bodies touch (clearance below zero), with the clearance.
 fn contacts(active: &[usize], pos: &[V3], radius: &[f64]) -> HashMap<(usize, usize), f64> {
     let mut out = HashMap::new();
@@ -230,6 +295,45 @@ fn contacts(active: &[usize], pos: &[V3], radius: &[f64]) -> HashMap<(usize, usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_overlaps_equal_all_pairs() {
+        let mut seed: u64 = 11;
+        let mut rnd = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 11) as f64) / ((1u64 << 53) as f64)
+        };
+        let mut pos: Vec<V3> = (0..400)
+            .map(|_| V3(rnd() * 200.0 - 100.0, rnd() * 200.0 - 100.0, rnd() * 10.0))
+            .collect();
+        // Two bodies exactly in touch (clearance 0) are an overlap and not a contact.
+        pos[0] = V3(500.0, 0.0, 0.0);
+        pos[1] = V3(504.0, 0.0, 0.0);
+        let radius: Vec<f64> = (0..400)
+            .map(|k| if k < 2 { 2.0 } else if k % 3 == 0 { 3.0 } else { 2.08 })
+            .collect();
+        let active: Vec<usize> = (0..400).collect();
+        let got = overlaps(&active, &pos, &radius);
+        let mut brute = Vec::new();
+        for i in 0..400 {
+            for j in i + 1..400 {
+                let g = pos[i] - pos[j];
+                let c = g.dot(g).sqrt() - radius[i] - radius[j];
+                if c <= 0.0 {
+                    brute.push((i, j, c));
+                }
+            }
+        }
+        assert_eq!(got.len(), brute.len());
+        for (a, b) in got.iter().zip(&brute) {
+            assert_eq!((a.0, a.1), (b.0, b.1));
+            assert_eq!(a.2.to_bits(), b.2.to_bits());
+        }
+        assert!(got.contains(&(0, 1, 0.0)));
+        assert!(!contacts(&active, &pos, &radius).contains_key(&(0, 1)));
+    }
 
     #[test]
     fn grid_contacts_equal_all_pairs() {

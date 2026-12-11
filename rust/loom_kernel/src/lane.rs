@@ -6,7 +6,7 @@
 //! NaN falls outside the range there too.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
-use crate::vec3::V3;
+use crate::vec3::{pow, V3};
 
 pub const INTRUSION_TOLERANCE: f64 = 1e-6;
 
@@ -176,9 +176,9 @@ fn leaders(
 }
 
 fn reference_speed(p: &RefParams, lane: &Lane, position: f64) -> f64 {
-    let acceleration_speed = (lane.min_speed * lane.min_speed + 2.0 * p.a_max * position).sqrt();
+    let acceleration_speed = (pow(lane.min_speed, 2.0) + 2.0 * p.a_max * position).sqrt();
     let remaining = (lane.length - position).max(0.0);
-    let braking_speed = (lane.min_speed * lane.min_speed + 2.0 * p.b_max * remaining).sqrt();
+    let braking_speed = (pow(lane.min_speed, 2.0) + 2.0 * p.b_max * remaining).sqrt();
     // Python: min(acceleration_speed, v_max, operating_speed, braking_speed) with NaN kept first.
     let mut m = acceleration_speed;
     for v in [p.v_max, lane.operating_speed, braking_speed] {
@@ -222,9 +222,9 @@ fn idm_acceleration(
             b.radius(l),
         );
         let closing_distance = (speed * closing / (2.0 * (p.a_max * p.b_max).sqrt())).max(0.0);
-        interaction = ((separation + closing_distance) / gap).powf(2.0);
+        interaction = pow((separation + closing_distance) / gap, 2.0);
     }
-    let acceleration = p.a_max * (1.0 - (speed / vref).powf(4.0) - interaction);
+    let acceleration = p.a_max * (1.0 - pow(speed / vref, 4.0) - interaction);
     clip(acceleration, -p.b_max, p.a_max)
 }
 
