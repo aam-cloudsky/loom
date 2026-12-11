@@ -37,11 +37,12 @@ from loom.nodes.reference_motion.lane_dynamics import (
     Intrusion,
 )
 from loom.simulation.invariants import check_invariants
-from loom.simulation.obstacles import formation_members, lane_obstacles
+from loom.simulation.obstacles import ObstacleIndex, all_formation_members
 from loom.simulation.scenario import complete_arrived, lose
 
 RATIO_TOLERANCE = 1e-9
 SMALL_CONTACT_SET = 16
+ENGINES = ("python", "rust")
 """Up to this many active aircraft, contacts are checked over all pairs."""
 
 
@@ -50,12 +51,23 @@ class SimulationConfig:
     """Explicit time-stepping configuration (FR-T1)."""
 
     decision_dt: float = 1.0 / 15.0
-    physics_dt: float = 1.0 / 240.0
+    physics_dt: float = 1.0 / 60.0
     check_invariants: bool = False
     reference_update: str = SEMI_IMPLICIT_EULER
     detect_overlaps: bool = False
+    landing: bool = True
+    """Absorb an aircraft at the physics step it lands (D-29): when it has flown
+    the whole corridor (s >= L) or its centre is within one aircraft size (2r)
+    of the destination point. False keeps completion at the decision boundary only."""
+    engine: str = "python"
+    """Engine of the physics phase (D-31): ``python`` (the reference) or ``rust``
+    (the extension ``loom_kernel``, same equations). ``rust`` falls back to the
+    Python engine when ``detect_overlaps`` is set."""
 
     def __post_init__(self) -> None:
+        if self.engine not in ENGINES:
+            raise ValueError(f"engine must be one of {ENGINES}; got {self.engine!r}")
+
         if self.reference_update not in REFERENCE_UPDATES:
             raise ValueError(
                 f"reference_update must be one of {REFERENCE_UPDATES}; "
@@ -154,6 +166,7 @@ class Simulation:
     _intruding: set[tuple[str, str]] = field(default_factory=set, repr=False)
     _touching: set[tuple[str, str]] = field(default_factory=set, repr=False)
     _doomed: set[str] = field(default_factory=set, repr=False)
+    _landed: set[str] = field(default_factory=set, repr=False)
 
     def __post_init__(self) -> None:
         lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
@@ -202,18 +215,26 @@ class Simulation:
         physics step.
         """
 
+        if self.config.engine == "rust" and not self.config.detect_overlaps:
+            from loom.simulation import kernel
+
+            kernel.step(self, on_physics_step)
+            return
+
         dt = Time(self.config.physics_dt)
         lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
         # Membership changes only at decision boundaries: compute it once.
-        members = {id(lane): formation_members(lane, self.missions) for lane in lanes}
         owners = {
             id(mission.reference): aircraft_id
             for aircraft_id, mission in self.missions.items()
         }
+        members = all_formation_members(lanes, owners)
 
         for _ in range(self.config.substeps):
             active = self.registry.active()
             aircraft_motion.advance(active, dt)
+            if self.config.landing and self._land(active):
+                active = self.registry.active()
 
             if self.config.detect_overlaps:
                 self._record_overlaps(active, (self.physics_steps + 1) * dt)
@@ -222,8 +243,9 @@ class Simulation:
             # Sequential coupling: references see aircraft at t + h, and the
             # obstacles of each lane are derived from that state (FR-S5).
             intrusions = []
+            index = ObstacleIndex(active)
             for lane in lanes:
-                obstacles = lane_obstacles(lane, active, members[id(lane)])
+                obstacles = index.obstacles(lane, members[id(lane)])
                 intrusions += reference_motion.advance(
                     lane, obstacles, dt, self.config.reference_update
                 )
@@ -249,7 +271,9 @@ class Simulation:
                 else owners.get(id(leader), "?")
             )
             current[(owner, leader_id)] = intrusion
-        for pair in current.keys() - self._intruding:
+        # Onsets of one physics step in id order, as collisions: the record does not
+        # depend on set iteration order (PYTHONHASHSEED).
+        for pair in sorted(current.keys() - self._intruding):
             intrusion = current[pair]
             self.floor_intrusions.append(
                 FloorIntrusion(
@@ -295,6 +319,27 @@ class Simulation:
             self.collisions.append(Collision(time, pair[0], pair[1], clearances[pair]))
             self._doomed.update(pair)
         self._touching = touching
+
+    def _land(self, active: list[Aircraft]) -> bool:
+        """Absorb every aircraft that landed in this physics step (D-29).
+
+        A landed aircraft leaves the active set at once: it is no longer moved,
+        seen as an obstacle, or tested for contact and separation. Its mission is
+        completed at the next decision boundary by ``complete_arrived``. An
+        aircraft already marked by a contact is not absorbed: the contact came
+        first.
+        """
+
+        landed = False
+        for aircraft in active:
+            mission = self.missions.get(aircraft.id)
+            if mission is None or aircraft.id in self._doomed:
+                continue
+            if mission.corridor.has_arrived(aircraft.position, 2.0 * aircraft.radius):
+                self.registry.active_ids.discard(aircraft.id)
+                self._landed.add(aircraft.id)
+                landed = True
+        return landed
 
     def remove_lost(self) -> list[tuple[Aircraft, Mission | None]]:
         """Take out of the flight every aircraft marked by a contact (COL-LOSS).
@@ -367,7 +412,10 @@ def decision_interval(
     if on_losses is not None and lost:
         on_losses(tuple(lost))
 
-    completed = complete_arrived(simulation.registry, simulation.missions)
+    completed = complete_arrived(
+        simulation.registry, simulation.missions, simulation._landed
+    )
+    simulation._landed = set()
 
     if on_arrivals is not None and completed:
         on_arrivals(tuple(completed))

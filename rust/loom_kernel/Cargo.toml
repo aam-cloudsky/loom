@@ -1,0 +1,29 @@
+[package]
+name = "loom_kernel"
+version = "0.1.0"
+edition = "2021"
+description = "Physics step of Loom in Rust (item SP): the same equations as the Python engine."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "loom_kernel"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The Python binding is built by maturin (pyproject.toml enables it); plain
+# `cargo test` builds the core alone, without linking against Python.
+default = []
+python = ["dep:pyo3", "dep:numpy"]
+
+[dependencies]
+pyo3 = { version = "0.25", features = ["extension-module"], optional = true }
+numpy = { version = "0.25", optional = true }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+# No stripping: dyld on macOS 27 rejects a stripped dylib whose LINKEDIT string
+# pool is left 4-byte aligned by llvm-strip ("mis-aligned LINKEDIT string pool").
+strip = false
+debug = false

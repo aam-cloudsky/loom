@@ -10,7 +10,7 @@ from typing import Literal
 from loom.models.aircraft import Aircraft, AircraftId
 from loom.models.corridor import Corridor, lane_side_offset
 from loom.models.mission import Mission
-from loom.simulation.admission import OriginQueue, admit
+from loom.simulation.admission import EntryScope, OriginQueue, admit
 from loom.simulation.simulation import Simulation, decision_interval
 
 Leg = tuple[str, str]
@@ -71,7 +71,15 @@ class NetworkScene:
     aircraft assigned with `add_aircraft`; other traffic may share the world.
     """
 
-    def __init__(self, simulation: Simulation, corridors: Mapping[Leg, Corridor]):
+    def __init__(
+        self,
+        simulation: Simulation,
+        corridors: Mapping[Leg, Corridor],
+        entry_scope: EntryScope = "all",
+    ):
+        if entry_scope not in ("all", "lane"):
+            raise ValueError(f"unknown entry scope {entry_scope!r}")
+        self._entry_scope: EntryScope = entry_scope
         ordered = dict(sorted(corridors.items()))
         if not ordered or len(set(ordered.values())) != len(ordered):
             raise ValueError("Each directed leg must have a distinct corridor")
@@ -181,7 +189,9 @@ class NetworkScene:
         # Empty returns get the first attempt at each boundary, even when
         # the loaded queue for the same leg is already waiting.
         for leg, queue in self._returns.items():
-            for mission in admit(simulation, queue, reuse_aircraft=True):
+            for mission in admit(
+                simulation, queue, reuse_aircraft=True, entry_scope=self._entry_scope
+            ):
                 self._returning.add(mission.aircraft.id)
                 self._record("admitted", leg, aircraft_id=mission.aircraft.id)
 
@@ -193,7 +203,9 @@ class NetworkScene:
                 shipment = waiting[len(outbound)]
                 outbound.request(aircraft, simulation.time)
                 self._record("requested", leg, shipment.package.id, aircraft.id)
-            for mission in admit(simulation, outbound, reuse_aircraft=True):
+            for mission in admit(
+                simulation, outbound, reuse_aircraft=True, entry_scope=self._entry_scope
+            ):
                 shipment = waiting.popleft()
                 self._loaded[mission.aircraft.id] = shipment
                 self._record("admitted", leg, shipment.package.id, mission.aircraft.id)

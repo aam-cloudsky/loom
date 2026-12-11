@@ -1,0 +1,213 @@
+//! Physics step of Loom in Rust (item SP, decisions C1 to C4 of `SP_BRIEFING.md`).
+//!
+//! `lib.rs` only translates between NumPy arrays and the plain Rust types of
+//! `dynamics`, `lane` and `step`. The Python side (`loom.simulation.kernel`)
+//! gathers the state of a simulation into arrays, calls `advance_interval`
+//! once per decision interval, and writes the results back.
+
+pub mod dynamics;
+pub mod lane;
+pub mod step;
+pub mod vec3;
+
+#[cfg(feature = "python")]
+mod python {
+    use std::collections::HashSet;
+
+    use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyReadwriteArray1, PyReadwriteArray2};
+    use pyo3::exceptions::PyRuntimeError;
+    use pyo3::prelude::*;
+    use pyo3::types::PyDict;
+
+    use crate::dynamics::Limits;
+    use crate::lane::{Lane, Object, RefParams};
+    use crate::step::{self, Aircraft, Arrival, References};
+    use crate::vec3::V3;
+
+    fn rows(a: &numpy::ndarray::ArrayView2<f64>) -> Vec<V3> {
+        a.rows().into_iter().map(|r| V3(r[0], r[1], r[2])).collect()
+    }
+
+    fn write_rows(dst: &mut numpy::ndarray::ArrayViewMut2<f64>, src: &[V3]) {
+        for (mut row, v) in dst.rows_mut().into_iter().zip(src) {
+            row[0] = v.0;
+            row[1] = v.1;
+            row[2] = v.2;
+        }
+    }
+
+    /// One decision interval of physics. Arrays are written in place; events are returned.
+    ///
+    /// Aircraft (n rows, the active set in registry order): `ac_pos`, `ac_vel`, `ac_acc`
+    /// (n x 3, read and written), `ac_cmd` (n x 3), `ac_par` (n x 4: radius, v_max, a_max,
+    /// j_max), `ac_active` and `ac_doomed` (n, read and written), `ac_arrival` (n x 11:
+    /// has_mission, origin, direction, length, destination of the corridor).
+    /// Lanes (m rows): `lane_par` (m x 13: origin, direction, destiny, length, width,
+    /// min_speed, operating_speed), `lane_refs` (m + 1 offsets into `ref_order`),
+    /// `ref_order` (in-transit references in formation order), `lane_members` (m + 1
+    /// offsets into `member_ids`), `member_ids` (aircraft rows of each formation).
+    /// References (r rows): `ref_pos`, `ref_vel` (r x 3, read and written), `ref_par`
+    /// (r x 5: v_max, a_max, b_max, t_react, radius). `touching`: pairs in contact (k x 2).
+    #[pyfunction]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (substeps, dt, ballistic, landing, ac_pos, ac_vel, ac_acc, ac_cmd, ac_par, ac_active, ac_doomed, ac_arrival, lane_par, lane_refs, ref_order, lane_members, member_ids, ref_pos, ref_vel, ref_par, touching))]
+    fn advance_interval<'py>(
+        py: Python<'py>,
+        substeps: usize,
+        dt: f64,
+        ballistic: bool,
+        landing: bool,
+        mut ac_pos: PyReadwriteArray2<'py, f64>,
+        mut ac_vel: PyReadwriteArray2<'py, f64>,
+        mut ac_acc: PyReadwriteArray2<'py, f64>,
+        ac_cmd: PyReadonlyArray2<'py, f64>,
+        ac_par: PyReadonlyArray2<'py, f64>,
+        mut ac_active: PyReadwriteArray1<'py, bool>,
+        mut ac_doomed: PyReadwriteArray1<'py, bool>,
+        ac_arrival: PyReadonlyArray2<'py, f64>,
+        lane_par: PyReadonlyArray2<'py, f64>,
+        lane_refs: PyReadonlyArray1<'py, i64>,
+        ref_order: PyReadonlyArray1<'py, i64>,
+        lane_members: PyReadonlyArray1<'py, i64>,
+        member_ids: PyReadonlyArray1<'py, i64>,
+        mut ref_pos: PyReadwriteArray2<'py, f64>,
+        mut ref_vel: PyReadwriteArray2<'py, f64>,
+        ref_par: PyReadonlyArray2<'py, f64>,
+        touching: PyReadonlyArray2<'py, i64>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let par = ac_par.as_array();
+        let arr = ac_arrival.as_array();
+        let mut ac = Aircraft {
+            pos: rows(&ac_pos.as_array()),
+            vel: rows(&ac_vel.as_array()),
+            acc: rows(&ac_acc.as_array()),
+            cmd: rows(&ac_cmd.as_array()),
+            radius: par.column(0).to_vec(),
+            limits: par
+                .rows()
+                .into_iter()
+                .map(|r| Limits {
+                    v_max: r[1],
+                    a_max: r[2],
+                    j_max: r[3],
+                })
+                .collect(),
+            active: ac_active.as_array().to_vec(),
+            doomed: ac_doomed.as_array().to_vec(),
+            arrival: arr
+                .rows()
+                .into_iter()
+                .map(|r| {
+                    (r[0] != 0.0).then(|| Arrival {
+                        origin: V3(r[1], r[2], r[3]),
+                        direction: V3(r[4], r[5], r[6]),
+                        length: r[7],
+                        destination: V3(r[8], r[9], r[10]),
+                    })
+                })
+                .collect(),
+        };
+        let lanes: Vec<Lane> = lane_par
+            .as_array()
+            .rows()
+            .into_iter()
+            .map(|r| Lane {
+                origin: V3(r[0], r[1], r[2]),
+                direction: V3(r[3], r[4], r[5]),
+                destiny: V3(r[6], r[7], r[8]),
+                length: r[9],
+                width: r[10],
+                min_speed: r[11],
+                operating_speed: r[12],
+            })
+            .collect();
+        let offsets = lane_refs.as_array();
+        let order = ref_order.as_array();
+        let moff = lane_members.as_array();
+        let mids = member_ids.as_array();
+        let members: Vec<HashSet<usize>> = (0..lanes.len())
+            .map(|l| {
+                (moff[l]..moff[l + 1])
+                    .map(|k| mids[k as usize] as usize)
+                    .collect()
+            })
+            .collect();
+        let rp = ref_par.as_array();
+        let mut refs = References {
+            pos: rows(&ref_pos.as_array()),
+            vel: rows(&ref_vel.as_array()),
+            par: rp
+                .rows()
+                .into_iter()
+                .map(|r| RefParams {
+                    v_max: r[0],
+                    a_max: r[1],
+                    b_max: r[2],
+                    t_react: r[3],
+                    radius: r[4],
+                })
+                .collect(),
+            lanes: (0..lanes.len())
+                .map(|l| {
+                    (offsets[l]..offsets[l + 1])
+                        .map(|k| order[k as usize] as usize)
+                        .collect()
+                })
+                .collect(),
+            arrived: Vec::new(),
+            reordered: HashSet::new(),
+        };
+        let mut pairs: HashSet<(usize, usize)> = touching
+            .as_array()
+            .rows()
+            .into_iter()
+            .map(|r| (r[0] as usize, r[1] as usize))
+            .collect();
+
+        let events = py
+            .allow_threads(|| {
+                step::advance_interval(
+                    substeps, dt, ballistic, landing, &lanes, &members, &mut ac, &mut refs,
+                    &mut pairs,
+                )
+            })
+            .map_err(PyRuntimeError::new_err)?;
+
+        write_rows(&mut ac_pos.as_array_mut(), &ac.pos);
+        write_rows(&mut ac_vel.as_array_mut(), &ac.vel);
+        write_rows(&mut ac_acc.as_array_mut(), &ac.acc);
+        for (dst, &v) in ac_active.as_array_mut().iter_mut().zip(&ac.active) {
+            *dst = v;
+        }
+        for (dst, &v) in ac_doomed.as_array_mut().iter_mut().zip(&ac.doomed) {
+            *dst = v;
+        }
+        write_rows(&mut ref_pos.as_array_mut(), &refs.pos);
+        write_rows(&mut ref_vel.as_array_mut(), &refs.vel);
+
+        let out = PyDict::new(py);
+        out.set_item("landed", events.landed)?;
+        out.set_item("onsets", events.onsets)?;
+        let intrusions: Vec<(usize, usize, bool, usize, f64, f64)> = events
+            .intrusions
+            .iter()
+            .map(|(s, x)| match x.leader {
+                Object::Reference(k) => (*s, x.reference, false, k, x.gap, x.floor),
+                Object::Aircraft(k) => (*s, x.reference, true, k, x.gap, x.floor),
+            })
+            .collect();
+        out.set_item("intrusions", intrusions)?;
+        out.set_item("arrived", refs.arrived)?;
+        out.set_item("lanes", refs.lanes)?;
+        let mut touching_now: Vec<(usize, usize)> = pairs.into_iter().collect();
+        touching_now.sort_unstable();
+        out.set_item("touching", touching_now)?;
+        Ok(out)
+    }
+
+    #[pymodule]
+    fn loom_kernel(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add_function(wrap_pyfunction!(advance_interval, m)?)?;
+        Ok(())
+    }
+}

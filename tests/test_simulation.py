@@ -43,7 +43,7 @@ def test_config_rejects_non_integer_ratio() -> None:
         SimulationConfig(decision_dt=0.1, physics_dt=0.03)
     with pytest.raises(ValueError):
         SimulationConfig(decision_dt=0.0)
-    assert SimulationConfig().substeps == 16
+    assert SimulationConfig().substeps == 4  # 60 Hz physics, 15 Hz decisions (D-30)
 
 
 def test_commands_are_held_for_sixteen_physics_steps() -> None:
@@ -73,7 +73,8 @@ def test_mission_completes_when_the_aircraft_passes_the_end() -> None:
     assert completed == [mission]
     assert not sim.registry.is_active(plane)
     assert sim.corridors[0].lanes[0].formation.references == []
-    assert sim.corridors[0].progress(plane.position) >= 300.0
+    # Landing (D-29): s >= L, or within one aircraft size of the destination point.
+    assert sim.corridors[0].has_arrived(plane.position, 2.0 * plane.radius)
 
 
 def test_dispatch_happens_after_completion_and_before_decisions() -> None:

@@ -211,13 +211,16 @@ def complete_mission(
 def complete_arrived(
     registry: AircraftRegistry,
     missions: Missions,
+    landed: set[str] | frozenset[str] = frozenset(),
 ) -> list[Mission]:
-    """Complete every mission whose aircraft has arrived (s >= L)."""
+    """Complete every mission whose aircraft has arrived (s >= L) or has landed
+    during the last interval (``landed``, D-29)."""
 
     arrived = [
         mission
-        for _, mission in sorted(missions.items())
-        if mission.corridor.has_arrived(mission.aircraft.position)
+        for aircraft_id, mission in sorted(missions.items())
+        if aircraft_id in landed
+        or mission.corridor.has_arrived(mission.aircraft.position)
     ]
 
     for mission in arrived:

@@ -24,7 +24,7 @@ from loom.experiments.network import (
     Package,
     PackageCounts,
 )
-from loom.simulation.admission import lane_has_capacity
+from loom.simulation.admission import entry_clear, lane_has_capacity
 from loom.simulation.obstacles import occupies
 from loom.simulation.scenario import start_mission
 
@@ -40,7 +40,9 @@ STUDY_WIDTH = 10.0
 PORTS = {"A": 0.0, "B": 120.0, "C": 240.0}
 
 
-def scene(reserve: float = 0.85, width: float = STUDY_WIDTH) -> NetworkScene:
+def scene(
+    reserve: float = 0.85, width: float = STUDY_WIDTH, entry_scope: str = "all"
+) -> NetworkScene:
     """A and B, B and C joined by two-way corridors of adjacent lanes (D2-ADJ)."""
 
     template = lane(length=120.0)
@@ -59,7 +61,7 @@ def scene(reserve: float = 0.85, width: float = STUDY_WIDTH) -> NetworkScene:
     simulation = Simulation(
         list(corridors.values()), SimulationConfig(check_invariants=True)
     )
-    return NetworkScene(simulation, corridors)
+    return NetworkScene(simulation, corridors, entry_scope=entry_scope)
 
 
 def hand_placed(offsets: dict[Leg, float]) -> dict[Leg, Corridor]:
@@ -465,3 +467,46 @@ def test_a_package_on_a_lost_carrier_is_lost_and_the_fleet_shrinks() -> None:
     assert network.counts == PackageCounts(2, 1, 0, 0, 1)
     requests = [e for e in network.events if e.kind == "requested"]
     assert not any(e.package_id == "p2" for e in requests)
+
+
+def _entry_wait(entry_scope: str) -> tuple[int, int]:
+    """Decisions b1 waits to enter BC, and the decision a1 enters BA, at port B."""
+
+    network = scene(entry_scope=entry_scope)
+    network.add_aircraft(AB, aircraft("a1"))
+    network.add_aircraft(BC, aircraft("b1"))
+    network.feed(PACKAGE)
+    for _ in range(1_800):
+        network.step()
+        if any(e.kind == "admitted" and e.leg == BC for e in network.events):
+            break
+    events = network.events
+    request = next(e.tick for e in events if e.leg == BC and e.kind == "requested")
+    entry = next(e.tick for e in events if e.leg == BC and e.kind == "admitted")
+    ba = next(e.tick for e in events if e.leg == BA and e.kind == "admitted")
+    return entry - request, ba
+
+
+def test_admission_by_lane_ignores_the_return_on_the_adjacent_lane() -> None:
+    # D-32: with entry_scope "lane" only the aircraft of BC count at its entry
+    # (F5 as written), so b1 no longer waits for a1 leaving B on BA.
+    shared, _ = _entry_wait("all")
+    by_lane, _ = _entry_wait("lane")
+    assert shared > 0
+    assert by_lane < shared
+
+
+def test_admission_by_lane_still_waits_for_its_own_lane() -> None:
+    network = scene(entry_scope="lane")
+    simulation = network.simulation
+    corridor = network.corridors[BC]
+    lane_bc = corridor.lanes[0]
+    first = aircraft("x1")
+    speed = lane_bc.min_speed
+    start_mission(simulation.registry, simulation.missions, first, corridor, 0.0, speed)
+    assert not entry_clear(simulation, lane_bc, aircraft("x2"), "lane")
+    assert not entry_clear(simulation, lane_bc, aircraft("x2"), "all")
+    other = network.corridors[BA]
+    assert entry_clear(simulation, other.lanes[0], aircraft("x3"), "lane")
+    with pytest.raises(ValueError):
+        entry_clear(simulation, lane_bc, aircraft("x2"), "node")
