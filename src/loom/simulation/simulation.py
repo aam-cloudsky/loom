@@ -16,33 +16,25 @@ One decision interval (architecture section 8):
 """
 
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field
-
-import numpy as np
-from scipy.spatial import cKDTree  # type: ignore
 
 from loom.models.aircraft import Aircraft
 from loom.models.corridor import Corridor
 from loom.models.mission import Mission, Missions
-from loom.models.quantities import Time
 from loom.models.registry import AircraftRegistry
-from loom.nodes.aircraft_motion import flow as aircraft_motion
 from loom.nodes.aircraft_motion.neighborhood import Neighborhood
 from loom.nodes.piloting import flow as piloting
-from loom.nodes.reference_motion import flow as reference_motion
 from loom.nodes.reference_motion.lane_dynamics import (
     REFERENCE_UPDATES,
     SEMI_IMPLICIT_EULER,
     Intrusion,
 )
+from loom.simulation import kernel
 from loom.simulation.invariants import check_invariants
-from loom.simulation.obstacles import ObstacleIndex, all_formation_members
 from loom.simulation.scenario import complete_arrived, lose
 
 RATIO_TOLERANCE = 1e-9
-SMALL_CONTACT_SET = 16
-ENGINES = ("python", "rust")
 """Up to this many active aircraft, contacts are checked over all pairs."""
 
 
@@ -59,15 +51,8 @@ class SimulationConfig:
     """Absorb an aircraft at the physics step it lands (D-29): when it has flown
     the whole corridor (s >= L) or its centre is within one aircraft size (2r)
     of the destination point. False keeps completion at the decision boundary only."""
-    engine: str = "python"
-    """Engine of the physics phase (D-31): ``python`` (the reference) or ``rust``
-    (the extension ``loom_kernel``, same equations). ``rust`` falls back to the
-    Python engine when ``detect_overlaps`` is set."""
 
     def __post_init__(self) -> None:
-        if self.engine not in ENGINES:
-            raise ValueError(f"engine must be one of {ENGINES}; got {self.engine!r}")
-
         if self.reference_update not in REFERENCE_UPDATES:
             raise ValueError(
                 f"reference_update must be one of {REFERENCE_UPDATES}; "
@@ -212,49 +197,13 @@ class Simulation:
         This is only the physics phase of a decision interval: it does not
         complete missions or recompute commands. Use ``decision_interval``.
         ``on_physics_step`` (observation only) is called after every
-        physics step.
+        physics step. The substeps run in the Rust kernel ``loom_kernel``
+        (``loom.simulation.kernel``, decision D-33): aircraft motion, landing
+        (D-29), overlaps (FR-W5), contacts (COL-LOSS) and the references of
+        every lane.
         """
 
-        if self.config.engine == "rust":
-            from loom.simulation import kernel
-
-            kernel.step(self, on_physics_step)
-            return
-
-        dt = Time(self.config.physics_dt)
-        lanes = [lane for corridor in self.corridors for lane in corridor.lanes]
-        # Membership changes only at decision boundaries: compute it once.
-        owners = {
-            id(mission.reference): aircraft_id
-            for aircraft_id, mission in self.missions.items()
-        }
-        members = all_formation_members(lanes, owners)
-
-        for _ in range(self.config.substeps):
-            active = self.registry.active()
-            aircraft_motion.advance(active, dt)
-            if self.config.landing and self._land(active):
-                active = self.registry.active()
-
-            if self.config.detect_overlaps:
-                self._record_overlaps(active, (self.physics_steps + 1) * dt)
-            self._detect_contacts(active, (self.physics_steps + 1) * dt)
-
-            # Sequential coupling: references see aircraft at t + h, and the
-            # obstacles of each lane are derived from that state (FR-S5).
-            intrusions = []
-            index = ObstacleIndex(active)
-            for lane in lanes:
-                obstacles = index.obstacles(lane, members[id(lane)])
-                intrusions += reference_motion.advance(
-                    lane, obstacles, dt, self.config.reference_update
-                )
-
-            self.physics_steps += 1
-            self._record_intrusions(intrusions, owners)
-
-            if on_physics_step is not None:
-                on_physics_step(self)
+        kernel.step(self, on_physics_step)
 
     def _record_intrusions(
         self, intrusions: list[Intrusion], owners: dict[int, str]
@@ -282,65 +231,6 @@ class Simulation:
             )
         self._intruding = set(current)
 
-    def _detect_contacts(self, active: list[Aircraft], time: float) -> None:
-        """Record the onset of every contact and mark both aircraft (COL-LOSS).
-
-        Aircraft already marked stay in the flight until the next decision
-        boundary, where ``remove_lost`` takes them out.
-        """
-
-        if len(active) < 2:
-            self._touching = set()
-            return
-        touching: set[tuple[str, str]] = set()
-        clearances: dict[tuple[str, str], float] = {}
-        candidates: Iterable[tuple[int, int]]
-        if len(active) <= SMALL_CONTACT_SET:
-            # Few aircraft: every pair, with no array or tree to build.
-            candidates = (
-                (i, j) for i in range(len(active)) for j in range(i + 1, len(active))
-            )
-        else:
-            positions = np.array([aircraft.position for aircraft in active])
-            reach = 2.0 * max(aircraft.radius for aircraft in active)
-            candidates = cKDTree(positions).query_pairs(reach)
-        for i, j in candidates:
-            first, second = active[i], active[j]
-            gap = first.position - second.position
-            reach_ij = first.radius + second.radius
-            distance_sq = float(gap @ gap)
-            if distance_sq >= reach_ij * reach_ij:
-                continue
-            clearance = math.sqrt(distance_sq) - reach_ij
-            pair = (min(first.id, second.id), max(first.id, second.id))
-            touching.add(pair)
-            clearances[pair] = clearance
-        for pair in sorted(touching - self._touching):
-            self.collisions.append(Collision(time, pair[0], pair[1], clearances[pair]))
-            self._doomed.update(pair)
-        self._touching = touching
-
-    def _land(self, active: list[Aircraft]) -> bool:
-        """Absorb every aircraft that landed in this physics step (D-29).
-
-        A landed aircraft leaves the active set at once: it is no longer moved,
-        seen as an obstacle, or tested for contact and separation. Its mission is
-        completed at the next decision boundary by ``complete_arrived``. An
-        aircraft already marked by a contact is not absorbed: the contact came
-        first.
-        """
-
-        landed = False
-        for aircraft in active:
-            mission = self.missions.get(aircraft.id)
-            if mission is None or aircraft.id in self._doomed:
-                continue
-            if mission.corridor.has_arrived(aircraft.position, 2.0 * aircraft.radius):
-                self.registry.active_ids.discard(aircraft.id)
-                self._landed.add(aircraft.id)
-                landed = True
-        return landed
-
     def remove_lost(self) -> list[tuple[Aircraft, Mission | None]]:
         """Take out of the flight every aircraft marked by a contact (COL-LOSS).
 
@@ -362,28 +252,6 @@ class Simulation:
             if pair[0] in active_ids and pair[1] in active_ids
         }
         return lost
-
-    def _record_overlaps(self, active: list[Aircraft], time: float) -> None:
-        """Record every pair of active aircraft whose bodies overlap.
-
-        The response is *detect only* (open decision FR-W5): the simulation
-        continues and the events are kept in ``overlaps``.
-        """
-
-        if len(active) < 2:
-            return
-        neighborhood = Neighborhood(active)
-        for aircraft in active:
-            for other in neighborhood.nearby(0.0, aircraft):
-                if other.id > aircraft.id:
-                    clearance = (
-                        float(np.linalg.norm(aircraft.position - other.position))
-                        - aircraft.radius
-                        - other.radius
-                    )
-                    self.overlaps.append(
-                        Overlap(time, aircraft.id, other.id, clearance)
-                    )
 
 
 DispatchPolicy = Callable[[Simulation], None]

@@ -1,12 +1,12 @@
-"""Physics phase in Rust (item SP, D-31).
+"""Physics phase of Loom, run by the Rust kernel (decision D-33).
 
-``SimulationConfig(engine="rust")`` runs the physics substeps of a decision
-interval in the extension ``loom_kernel`` (``rust/loom_kernel``). This module
-gathers the active aircraft, the lanes and their in-transit references into
-arrays, calls the kernel once per interval (once per substep when an observer
-watches every physics step), and writes the new state and the events back
-into the objects. The Python engine stays the reference: both run the same
-equations (``tests/test_engine_parity.py``).
+``Simulation.step`` runs the physics substeps of a decision interval in the
+extension ``loom_kernel`` (``rust/loom_kernel``, built by ``uv sync``). This
+module gathers the active aircraft, the lanes and their in-transit references
+into arrays, calls the kernel once per interval (once per substep when an
+observer watches every physics step), and writes the new state and the events
+back into the objects. The kernel is the only physics engine: the Python
+engine it was ported from (D-31) was removed in issue #25.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+import loom_kernel  # type: ignore[import-not-found, import-untyped, unused-ignore]
 import numpy as np
 
 from loom.models.aircraft import Aircraft
@@ -25,17 +26,6 @@ from loom.simulation.obstacles import all_formation_members
 if TYPE_CHECKING:
     from loom.simulation.simulation import Simulation
 
-try:
-    import loom_kernel  # type: ignore[import-not-found, import-untyped, unused-ignore]
-except ImportError:  # pragma: no cover - depends on the build
-    loom_kernel = None
-
-
-def available() -> bool:
-    """Return whether the Rust extension is installed."""
-
-    return loom_kernel is not None
-
 
 def _vectors(values: list[np.ndarray]) -> np.ndarray:
     return np.array(values, dtype=float).reshape(-1, 3)
@@ -46,11 +36,6 @@ def step(
 ) -> None:
     """The physics phase of ``Simulation.step``, run by the Rust kernel."""
 
-    if loom_kernel is None:
-        raise RuntimeError(
-            "engine='rust' needs the extension loom_kernel: "
-            "uv pip install ./rust/loom_kernel"
-        )
     if on_physics_step is None:
         _interval(simulation, simulation.config.substeps)
         return
@@ -194,4 +179,3 @@ def _interval(sim: Simulation, substeps: int) -> None:
         (min(active[i].id, active[j].id), max(active[i].id, active[j].id))
         for i, j in out["touching"]
     }
-
