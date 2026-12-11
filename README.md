@@ -69,32 +69,26 @@ The same checks run on every push and pull request, on Linux, with the golden ma
 
 
 
-## Many aircraft: the Rust engine
+## The physics engine (Rust)
 
-The physics phase also runs in Rust, with the same equations
-(`rust/loom_kernel`, decision D-31). Build the extension once:
-
-```bash
-uv pip install ./rust/loom_kernel
-```
-
-Check that it loads, then run the parity tests with the extension required
-(they fail, instead of skipping, if it does not import):
+The physics phase runs in Rust (`rust/loom_kernel`, decisions D-31 and D-33),
+the only physics engine of Loom. `uv sync` builds it, so a Rust toolchain
+(`cargo`) is needed to install Loom. Check that it loads:
 
 ```bash
 uv run python -c "import loom_kernel"
 ```
 
+The kernel has its own tests:
+
 ```bash
-LOOM_REQUIRE_KERNEL=1 uv run pytest -q tests/test_engine_parity.py
+cargo test --manifest-path rust/loom_kernel/Cargo.toml
 ```
 
-Then choose it per simulation: `SimulationConfig(engine="rust")`. The Python
-engine stays the default and the reference; `tests/test_engine_parity.py`
-compares the two. The pace bench measures both:
+The pace bench measures how fast a run goes with many aircraft:
 
 ```bash
-uv run python benchmarks/pace.py --engine rust --n 1000 --seconds 60 --header
+uv run python benchmarks/pace.py --n 1000 --seconds 60 --header
 ```
 
 ## What exists, what is known not to work, what is planned

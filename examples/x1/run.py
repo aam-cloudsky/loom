@@ -96,7 +96,10 @@ def simulate(
     # Arrival: the first sample where the aircraft has landed (D-25): s >= L, or within
     # one aircraft size of the destination point.
     progress = (series.p - corridor.origin) @ corridor.direction
-    near = np.linalg.norm(series.p - np.asarray(corridor.destination), axis=1) <= 2.0 * plane.radius
+    near = (
+        np.linalg.norm(series.p - np.asarray(corridor.destination), axis=1)
+        <= 2.0 * plane.radius
+    )
     crossed = np.nonzero((progress >= corridor.length) | near)[0]
     arrival_time = float(series.t[crossed[0]]) if len(crossed) else state["landed"]
 
