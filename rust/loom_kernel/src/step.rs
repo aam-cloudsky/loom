@@ -188,6 +188,83 @@ pub fn advance_interval(
     Ok(events)
 }
 
+/// One physics step of a list of aircraft from one snapshot (`aircraft_motion.advance`).
+pub fn advance_aircraft(ac: &mut Aircraft, dt: f64) -> Result<(), String> {
+    let mut updates = Vec::with_capacity(ac.pos.len());
+    for i in 0..ac.pos.len() {
+        let a = shape_acceleration(ac.vel[i], ac.acc[i], ac.cmd[i], ac.limits[i], dt)
+            .map_err(|e| e.to_string())?;
+        let (p, v) = integrate_motion(ac.pos[i], ac.vel[i], a, dt);
+        updates.push((p, v, a));
+    }
+    for (i, (p, v, a)) in updates.into_iter().enumerate() {
+        ac.pos[i] = p;
+        ac.vel[i] = v;
+        ac.acc[i] = a;
+    }
+    Ok(())
+}
+
+/// Result of one step of one lane (`reference_motion.advance`).
+pub struct LaneStep {
+    /// New formation order of the in-transit references, as indices into the input.
+    pub order: Vec<usize>,
+    /// The references (input indices) that reached the lane end and move to the destination.
+    pub arrived: Vec<usize>,
+    pub intrusions: Vec<Intrusion>,
+}
+
+/// One physics step of the references of one lane with its obstacles.
+///
+/// References `0..n` of `bodies` are the in-transit references in formation order; the
+/// aircraft of `bodies` are the obstacles, in the caller's order. Positions and velocities
+/// of the references are written in place.
+#[allow(clippy::too_many_arguments)]
+pub fn advance_lane(
+    lane: &Lane,
+    ref_pos: &mut [V3],
+    ref_vel: &mut [V3],
+    ref_par: &[RefParams],
+    ob_pos: &[V3],
+    ob_vel: &[V3],
+    ob_radius: &[f64],
+    dt: f64,
+    ballistic: bool,
+) -> LaneStep {
+    let mut refs: Vec<usize> = (0..ref_pos.len()).collect();
+    let obstacles: Vec<usize> = (0..ob_pos.len()).collect();
+    let bodies = Bodies {
+        ref_pos,
+        ref_vel,
+        ref_par,
+        ac_pos: ob_pos,
+        ac_vel: ob_vel,
+        ac_radius: ob_radius,
+    };
+    if let Some(perm) = order(lane, &refs, &bodies) {
+        refs = perm;
+    }
+    let (states, intrusions) = next_states(lane, &refs, &obstacles, dt, ballistic, &bodies);
+    for (&r, (p, v)) in refs.iter().zip(states) {
+        ref_pos[r] = p;
+        ref_vel[r] = v;
+    }
+    let arrived: Vec<usize> = refs
+        .iter()
+        .copied()
+        .filter(|&r| lane.longitudinal(ref_pos[r]) >= lane.length)
+        .collect();
+    for &r in &arrived {
+        ref_pos[r] = lane.destiny;
+        ref_vel[r] = lane.direction.scale(lane.min_speed);
+    }
+    LaneStep {
+        order: refs,
+        arrived,
+        intrusions,
+    }
+}
+
 /// Rows of the active aircraft by cell of a uniform grid of side `reach`.
 fn grid(active: &[usize], pos: &[V3], reach: f64) -> HashMap<(i64, i64, i64), Vec<usize>> {
     let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();

@@ -194,3 +194,4 @@ def _interval(sim: Simulation, substeps: int) -> None:
         (min(active[i].id, active[j].id), max(active[i].id, active[j].id))
         for i, j in out["touching"]
     }
+
